@@ -1003,6 +1003,7 @@ export function buildHouseholdsMap(
 ): Record<string, CityHouseholdInfo> {
   const byHouse = new Map<string, CityResident[]>();
   for (const r of residents) {
+    if (r.isTouristVisitor) continue;
     const houseId = r.futureHomeHouseId;
     if (!houseId) continue;
     const arr = byHouse.get(houseId) ?? [];
@@ -1116,6 +1117,7 @@ export function getHouseOccupancyMap(
 ): Record<string, CityResident[]> {
   const map: Record<string, CityResident[]> = {};
   for (const r of residents) {
+    if (r.isTouristVisitor) continue;
     const key = r.futureHomeHouseId;
     if (!key) continue;
     if (!map[key]) map[key] = [];
@@ -1289,6 +1291,18 @@ const PERSONALITY_ARCHETYPES: Array<{
   deepTalkPreference: CityResidentPersonality['deepTalkPreference'];
 }> = [
   {
+    archetype: 'intelectual',
+    labelM: 'Intelectual',
+    labelF: 'Intelectual',
+    emoji: '📚',
+    bioHint: 'Valoriza inteligência, conversas profundas e carreira; detesta fofocas e cantadas apressadas.',
+    gossipStance: 'hates',
+    jokesPreference: 'neutral',
+    directFlirtPreference: 'dislikes',
+    exaggeratedComplimentPreference: 'neutral',
+    deepTalkPreference: 'loves',
+  },
+  {
     archetype: 'zoeiro',
     labelM: 'Zoeiro',
     labelF: 'Zoeira',
@@ -1299,6 +1313,18 @@ const PERSONALITY_ARCHETYPES: Array<{
     directFlirtPreference: 'neutral',
     exaggeratedComplimentPreference: 'dislikes',
     deepTalkPreference: 'dislikes',
+  },
+  {
+    archetype: 'carinhoso',
+    labelM: 'Carinhoso',
+    labelF: 'Carinhosa',
+    emoji: '🤗',
+    bioHint: 'Caloroso(a) e acolhedor(a): ama elogios sinceros, abraços e conversas de coração aberto.',
+    gossipStance: 'normal',
+    jokesPreference: 'loves',
+    directFlirtPreference: 'loves',
+    exaggeratedComplimentPreference: 'loves',
+    deepTalkPreference: 'loves',
   },
   {
     archetype: 'fofoqueiro',
@@ -1385,6 +1411,47 @@ const PERSONALITY_ARCHETYPES: Array<{
     deepTalkPreference: 'loves',
   },
 ];
+
+function assignCrossHouseRomances(residents: CityResident[]): CityResident[] {
+  const eligible = residents.filter(
+    (r) =>
+      !r.isTouristVisitor &&
+      r.futureHomeHouseId !== 'house-1' &&
+      !r.cohabitation?.cohabiting &&
+      r.householdBond?.bondType !== 'casal' &&
+      !r.romanticPartnerResidentId &&
+      r.relationship.romance < 15
+  );
+  if (eligible.length < 4) return residents;
+
+  // Target 2 to 3 cross-house couples so at least ~70% of the neighborhood remains single for the player
+  const desiredCouples = Math.min(3, Math.max(2, Math.floor(eligible.length / 5)));
+  const shuffled = pickDistinct(eligible, eligible.length);
+  const pairedIds = new Map<string, string>();
+  const usedHouses = new Set<string>();
+
+  for (let i = 0; i < shuffled.length && pairedIds.size / 2 < desiredCouples; i++) {
+    const a = shuffled[i];
+    if (pairedIds.has(a.id) || usedHouses.has(a.futureHomeHouseId)) continue;
+    const partnerCandidate = shuffled.find(
+      (b) =>
+        b.id !== a.id &&
+        !pairedIds.has(b.id) &&
+        b.futureHomeHouseId !== a.futureHomeHouseId &&
+        !usedHouses.has(b.futureHomeHouseId)
+    );
+    if (!partnerCandidate) continue;
+    pairedIds.set(a.id, partnerCandidate.id);
+    pairedIds.set(partnerCandidate.id, a.id);
+    usedHouses.add(a.futureHomeHouseId);
+    usedHouses.add(partnerCandidate.futureHomeHouseId);
+  }
+
+  return residents.map((r) => {
+    const partnerId = pairedIds.get(r.id);
+    return partnerId ? { ...r, romanticPartnerResidentId: partnerId } : r;
+  });
+}
 
 function hashStringDeterministic(input: string): number {
   let hash = 2166136261;
@@ -1555,13 +1622,15 @@ export function generateCityResidentsState(
   });
 
   const households = buildHouseholdsMap(rawList);
-  const residents = attachHouseholdBondsToResidents(rawList, households);
+  const withBonds = attachHouseholdBondsToResidents(rawList, households);
+  const residents = assignCrossHouseRomances(withBonds);
 
   return {
-    version: 2,
+    version: 3,
     generatedAt: nowMs,
     residents,
     households,
+    crossHouseRomancesSeeded: true,
   };
 }
 
@@ -1884,7 +1953,9 @@ function sanitizeResident(
 
   const rawPersonality = obj.personality as Partial<CityResidentPersonality> | undefined;
   const validArch = new Set<ResidentPersonalityArchetype>([
+    'intelectual',
     'zoeiro',
+    'carinhoso',
     'fofoqueiro',
     'serio',
     'reservado',
@@ -1934,6 +2005,15 @@ function sanitizeResident(
           gender
         );
 
+  const isTouristVisitor = Boolean(obj.isTouristVisitor);
+  const resolvedHouseId = isTouristVisitor
+    ? 'tourist'
+    : typeof obj.futureHomeHouseId === 'string' &&
+        (FUTURE_HOUSE_IDS.includes(obj.futureHomeHouseId) ||
+          (obj.futureHomeHouseId === 'house-1' && Boolean(cohabitation?.cohabiting)))
+      ? obj.futureHomeHouseId
+      : FUTURE_HOUSE_IDS[fallbackIndex % FUTURE_HOUSE_IDS.length];
+
   return {
     migratedFromLegacy,
     resident: {
@@ -1941,7 +2021,7 @@ function sanitizeResident(
       name: resolvedName,
       gender,
       age: resolvedAge,
-      role,
+      role: isTouristVisitor ? 'morador' : role,
       dayOffWeekday,
       appearance,
       personality,
@@ -1967,14 +2047,26 @@ function sanitizeResident(
       cohabitation,
       interactionHistory: history,
       parkRoll,
-      futureHomeHouseId:
-        typeof obj.futureHomeHouseId === 'string' &&
-        (FUTURE_HOUSE_IDS.includes(obj.futureHomeHouseId) ||
-          (obj.futureHomeHouseId === 'house-1' && Boolean(cohabitation?.cohabiting)))
-          ? obj.futureHomeHouseId
-          : FUTURE_HOUSE_IDS[fallbackIndex % FUTURE_HOUSE_IDS.length],
-      householdBond,
-      workSchedule,
+      romanticPartnerResidentId:
+        typeof obj.romanticPartnerResidentId === 'string' && obj.romanticPartnerResidentId
+          ? obj.romanticPartnerResidentId
+          : null,
+      relationshipStatusRevealed: Boolean(obj.relationshipStatusRevealed),
+      isTouristVisitor,
+      touristOriginCity:
+        typeof obj.touristOriginCity === 'string' && obj.touristOriginCity
+          ? obj.touristOriginCity
+          : undefined,
+      unlockedPhoneContact: Boolean(obj.unlockedPhoneContact),
+      parkOverrideUntil:
+        typeof obj.parkOverrideUntil === 'number' &&
+        Number.isFinite(obj.parkOverrideUntil) &&
+        obj.parkOverrideUntil > nowMs
+          ? obj.parkOverrideUntil
+          : undefined,
+      futureHomeHouseId: resolvedHouseId,
+      householdBond: isTouristVisitor ? null : householdBond,
+      workSchedule: isTouristVisitor ? undefined : workSchedule,
       futureJobMeta:
         obj.futureJobMeta && typeof obj.futureJobMeta === 'object'
           ? {
@@ -1982,20 +2074,28 @@ function sanitizeResident(
                 typeof obj.futureJobMeta.occupationLabel === 'string' &&
                 obj.futureJobMeta.occupationLabel
                   ? obj.futureJobMeta.occupationLabel
-                  : role === 'sorveteiro'
-                    ? 'Sorveteiro do Parque'
-                    : 'Morador do Bairro',
-              canOfferPartTimeGig: Boolean(obj.futureJobMeta.canOfferPartTimeGig),
+                  : isTouristVisitor
+                    ? 'Turista Visitante'
+                    : role === 'sorveteiro'
+                      ? 'Sorveteiro do Parque'
+                      : 'Morador do Bairro',
+              canOfferPartTimeGig: isTouristVisitor ? false : Boolean(obj.futureJobMeta.canOfferPartTimeGig),
               gigId:
                 typeof obj.futureJobMeta.gigId === 'string'
                   ? obj.futureJobMeta.gigId
                   : undefined,
             }
           : {
-              occupationLabel:
-                role === 'sorveteiro' ? 'Sorveteiro do Parque' : 'Morador do Bairro',
-              canOfferPartTimeGig: role === 'sorveteiro',
-              gigId: role === 'sorveteiro' ? ICE_CREAM_CART_META.futureGigReady.gigId : undefined,
+              occupationLabel: isTouristVisitor
+                ? 'Turista Visitante'
+                : role === 'sorveteiro'
+                  ? 'Sorveteiro do Parque'
+                  : 'Morador do Bairro',
+              canOfferPartTimeGig: !isTouristVisitor && role === 'sorveteiro',
+              gigId:
+                !isTouristVisitor && role === 'sorveteiro'
+                  ? ICE_CREAM_CART_META.futureGigReady.gigId
+                  : undefined,
             },
     },
   };
@@ -2020,6 +2120,7 @@ function repairWorkplaceSchedules(residents: CityResident[]): {
   }) => `${s.venueId}:${s.cafeteriaSlotIndex ?? s.startHour}`;
 
   for (const r of residents) {
+    if (r.isTouristVisitor) continue;
     if (r.role === 'sorveteiro') {
       if (!vendorFound) {
         vendorFound = true;
@@ -2037,6 +2138,9 @@ function repairWorkplaceSchedules(residents: CityResident[]): {
   let fallbackTplCursor = 0;
 
   const repaired = residents.map((res, idx) => {
+    if (res.isTouristVisitor) {
+      return res;
+    }
     if (res.role === 'sorveteiro') {
       if (res.workSchedule?.venueId === 'parque') {
         return res;
@@ -2206,7 +2310,8 @@ function ensureAllNpcHousesPopulatedAndExpanded(
   const occupancyCounts = new Map<string, number>();
   for (const h of npcHouses) occupancyCounts.set(h.id, 0);
 
-  for (const r of existing) {
+  const localResidents = existing.filter((r) => !r.isTouristVisitor);
+  for (const r of localResidents) {
     if (occupancyCounts.has(r.futureHomeHouseId)) {
       occupancyCounts.set(
         r.futureHomeHouseId,
@@ -2226,7 +2331,7 @@ function ensureAllNpcHousesPopulatedAndExpanded(
 
   const desiredExtra = Math.max(
     emptyHouseIds.length,
-    TARGET_CITY_RESIDENTS_COUNT - existing.length
+    TARGET_CITY_RESIDENTS_COUNT - localResidents.length
   );
   const toAddCount = Math.min(spareCapacity, Math.max(0, desiredExtra));
 
@@ -2441,15 +2546,22 @@ export function sanitizeCityResidentsState(
 
   const households = buildHouseholdsMap(expandedResidents);
   const withBonds = attachHouseholdBondsToResidents(expandedResidents, households);
+  const shouldSeedCrossRomances =
+    !obj.crossHouseRomancesSeeded &&
+    !withBonds.some((r) => Boolean(r.romanticPartnerResidentId));
+  const finalResidents = shouldSeedCrossRomances
+    ? assignCrossHouseRomances(withBonds)
+    : withBonds;
 
   const base: CityResidentsSaveState = {
-    version: 2,
+    version: 3,
     generatedAt:
       typeof obj.generatedAt === 'number' && Number.isFinite(obj.generatedAt)
         ? obj.generatedAt
         : nowMs,
-    residents: withBonds,
+    residents: finalResidents,
     households,
+    crossHouseRomancesSeeded: true,
   };
 
   const synced = syncCityResidentsWindows(base, nowMs);
@@ -2460,7 +2572,8 @@ export function sanitizeCityResidentsState(
       vendorRepaired ||
       schedulesRepaired ||
       expandedCity ||
-      obj.version !== 2 ||
+      shouldSeedCrossRomances ||
+      obj.version !== 3 ||
       synced.changed,
   };
 }
@@ -2479,6 +2592,9 @@ export function syncCityResidentsWindows(
   let changed = false;
 
   const updated = state.residents.map((resident) => {
+    if (resident.isTouristVisitor) {
+      return resident;
+    }
     const roll = resident.parkRoll;
     if (
       roll &&
@@ -2530,11 +2646,20 @@ export function getResidentParkStatus(
   resident: CityResident,
   nowDate: Date = new Date()
 ): ResidentLocationStatus {
+  if (resident.isTouristVisitor) {
+    return resident.parkRoll?.inPark ? 'strolling_park' : 'at_home';
+  }
   if (isVendorOnCartSchedule(resident, nowDate)) {
     return 'at_cart';
   }
   if (isResidentOnWorkSchedule(resident, nowDate)) {
     return 'working';
+  }
+  if (
+    typeof resident.parkOverrideUntil === 'number' &&
+    resident.parkOverrideUntil > nowDate.getTime()
+  ) {
+    return 'strolling_park';
   }
   if (resident.parkRoll?.inPark) {
     return 'strolling_park';
@@ -2546,6 +2671,11 @@ export function getResidentStatusLabel(
   resident: CityResident,
   status: ResidentLocationStatus
 ): string {
+  if (resident.isTouristVisitor) {
+    return status === 'strolling_park'
+      ? `🧳 Turista de ${resident.touristOriginCity ?? 'outra cidade'} passeando no parque`
+      : `🧳 Morador(a) de ${resident.touristOriginCity ?? 'outra cidade'} (visitante)`;
+  }
   if (status === 'at_cart') {
     return '🍦 Atendendo no Carrinho de Sorvetes (09h–18h)';
   }
@@ -2857,6 +2987,13 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     label: 'Fofocar',
     emoji: '👀',
     description: 'Sussurra os últimos comentários que andam circulando por aí.',
+  },
+  {
+    id: 'talk_relationship_status',
+    tone: 'talk',
+    label: 'Perguntar sobre Relacionamento',
+    emoji: '💌',
+    description: 'Pergunta de forma curiosa se está solteiro(a) ou namorando alguém.',
   },
 
   // 2. Elogiar (compliment)
@@ -3473,6 +3610,52 @@ export function applyResidentSocialAction(
         break;
       }
 
+      case 'talk_relationship_status': {
+        if (rel.friendship < 15) {
+          dFriend = -4;
+          dTrust = -4;
+          dSympathy = -3;
+          dHostility = 3;
+          petMentalDelta = -2;
+          petAffinityDelta = -0.3;
+          speechLine = `Nossa, a gente mal se conhece e você já pergunta se estou namorando? Achei bem invasivo...`;
+          summary = `Perguntou cedo demais sobre relacionamento e ${target.name} achou invasivo.`;
+        } else {
+          dFriend = 2;
+          dTrust = 2;
+          dSympathy = 2;
+          dHostility = -1;
+          petMentalDelta = 2;
+          if (rel.romance >= 70) {
+            speechLine = `Ué, você sabe muito bem! Estamos juntos e super felizes, né? 💘`;
+            summary = `Brincou carinhosamente sobre o namoro de vocês.`;
+          } else if (target.romanticPartnerResidentId) {
+            const partner = state.residents.find((r) => r.id === target.romanticPartnerResidentId);
+            const partnerHouse = partner
+              ? CITY_HOUSES.find((h) => h.id === partner.futureHomeHouseId)
+              : undefined;
+            speechLine = partner
+              ? `Para ser sincero(a), estou namorando com ${partner.name}${partnerHouse ? ` (da ${partnerHouse.number})` : ''}! A gente se dá muito bem.`
+              : `Estou em um relacionamento sério por aqui sim, muito feliz!`;
+            summary = partner
+              ? `Descobriu que ${target.name} está namorando com ${partner.name}.`
+              : `Descobriu que ${target.name} está em um relacionamento.`;
+          } else if (target.householdBond?.bondType === 'casal') {
+            const housematePartner = state.residents.find(
+              (r) => target.householdBond?.housemateIds.includes(r.id)
+            );
+            speechLine = housematePartner
+              ? `Eu e ${housematePartner.name} somos um casal já faz um bom tempo! Dividimos a mesma casa com muito carinho.`
+              : `Divido a casa com meu par romântico sim!`;
+            summary = `Descobriu que ${target.name} é um casal com quem divide a casa.`;
+          } else {
+            speechLine = `Estou solteiro(a) no momento! Curtindo os passeios pela cidade e aberto(a) ao que o futuro trouxer.`;
+            summary = `Descobriu que ${target.name} está solteiro(a).`;
+          }
+        }
+        break;
+      }
+
       // === ELOGIAR ===
       case 'compliment_style':
         if (personality.exaggeratedComplimentPreference === 'dislikes') {
@@ -3491,20 +3674,26 @@ export function applyResidentSocialAction(
         break;
 
       case 'compliment_sympathy':
-        dFriend = 3;
-        dTrust = 2;
-        dSympathy = 3;
+        dFriend = personality.archetype === 'carinhoso' ? 4 : 3;
+        dTrust = personality.archetype === 'carinhoso' ? 3 : 2;
+        dSympathy = personality.archetype === 'carinhoso' ? 5 : 3;
         dHostility = -2;
         petMentalDelta = 3;
+        if (personality.archetype === 'carinhoso') {
+          traitNote = `${personality.emoji} Muito carinhoso(a)`;
+        }
         speechLine = `Aww, obrigado pelo carinho! Vocês dois deixam o dia muito mais leve!`;
         summary = `Elogiou a simpatia de ${target.name}.`;
         break;
 
       case 'compliment_talent':
-        dFriend = 4;
-        dTrust = 3;
+        dFriend = personality.archetype === 'intelectual' ? 5 : 4;
+        dTrust = personality.archetype === 'intelectual' ? 4 : 3;
         dSympathy = 2;
         dHostility = -1;
+        if (personality.archetype === 'intelectual') {
+          traitNote = `${personality.emoji} Valorizou o reconhecimento intelectual`;
+        }
         speechLine = `Nossa, ser reconhecido pelo esforço e inteligência dá um ânimo enorme! Valeu mesmo!`;
         summary = `Admirou a inteligência e talento de ${target.name}.`;
         break;
@@ -3876,6 +4065,12 @@ export function applyResidentSocialAction(
     personality,
     relationship: nextRel,
     socialStats: stats,
+    relationshipStatusRevealed:
+      target.relationshipStatusRevealed ||
+      (actionId === 'talk_relationship_status' && rel.friendship >= 15),
+    unlockedPhoneContact:
+      target.unlockedPhoneContact ||
+      (Boolean(target.isTouristVisitor) && nextRel.friendship >= 15),
     interactionHistory: [record, ...target.interactionHistory].slice(0, 30),
   };
 
@@ -4267,15 +4462,18 @@ export function applyResidentGreeting(
     timestamp: nowMs,
   };
 
+  const nextFriendship = Math.min(100, target.relationship.friendship + deltaFriend);
   const updatedResident: CityResident = {
     ...target,
     hasMet: true,
     firstMetAt: target.firstMetAt ?? nowMs,
     lastGreetedAt: nowMs,
     greetCount: target.greetCount + 1,
+    unlockedPhoneContact:
+      target.unlockedPhoneContact || (Boolean(target.isTouristVisitor) && nextFriendship >= 15),
     relationship: {
       ...target.relationship,
-      friendship: Math.min(100, target.relationship.friendship + deltaFriend),
+      friendship: nextFriendship,
       trust: Math.min(100, target.relationship.trust + deltaTrust),
       sympathy: Math.min(100, target.relationship.sympathy + deltaSympathy),
     },
@@ -4545,6 +4743,402 @@ export function moveResidentIntoPlayerHouse(
     },
     resident: finalResident,
     previousHouseId,
+  };
+}
+
+// ============================================================================
+// BLOCO 4: VISITANTES TURISTAS (5%), TELEFONE INTERATIVO & MAPA DA CIDADE
+// ============================================================================
+
+const TOURIST_ORIGIN_CITIES = [
+  'Serra Verde',
+  'Vila das Flores',
+  'Praia Dourada',
+  'Vale do Sol',
+  'Lagoa Azul',
+];
+
+export const PARK_TOURIST_SPAWN_CHANCE = 0.05;
+
+export function rollParkTouristVisitor(
+  state: CityResidentsSaveState,
+  nowMs: number = Date.now(),
+  playerExclude?: PlayerResidentExclusion
+): {
+  nextState: CityResidentsSaveState;
+  spawnedTourist: CityResident | null;
+} {
+  // Clear temporary park presence from previous park entries on tourists
+  const clearedResidents = state.residents.map((r) =>
+    r.isTouristVisitor && r.parkRoll?.inPark
+      ? { ...r, parkRoll: { ...r.parkRoll, inPark: false } }
+      : r
+  );
+
+  // Drop un-met stale tourists so save never bloats while keeping all met tourists
+  const prunedResidents = clearedResidents.filter(
+    (r) => !r.isTouristVisitor || r.hasMet
+  );
+
+  if (Math.random() >= PARK_TOURIST_SPAWN_CHANCE) {
+    const changed = prunedResidents.length !== state.residents.length ||
+      clearedResidents.some((r, idx) => r !== state.residents[idx]);
+    return {
+      nextState: changed ? { ...state, residents: prunedResidents } : state,
+      spawnedTourist: null,
+    };
+  }
+
+  const existingTourists = prunedResidents.filter((r) => r.isTouristVisitor);
+  if (existingTourists.length > 0 && Math.random() < 0.4) {
+    const returning = pickRandom(existingTourists);
+    const windowId = getWindowIdForTime(nowMs);
+    const updatedReturning: CityResident = {
+      ...returning,
+      parkRoll: {
+        windowId,
+        windowEndsAt: getWindowEndForId(windowId),
+        inPark: true,
+        offParkState: 'at_home',
+      },
+    };
+    return {
+      nextState: {
+        ...state,
+        residents: prunedResidents.map((r) =>
+          r.id === returning.id ? updatedReturning : r
+        ),
+      },
+      spawnedTourist: updatedReturning,
+    };
+  }
+
+  const usedCatalogIds = new Set(prunedResidents.map((r) => r.appearance.catalogId));
+  const [entry] = pickCatalogEntriesForGenders(
+    [Math.random() < 0.5 ? 'feminino' : 'masculino'],
+    usedCatalogIds,
+    playerExclude
+  );
+  if (!entry) {
+    return {
+      nextState: { ...state, residents: prunedResidents },
+      spawnedTourist: null,
+    };
+  }
+
+  const resId = `tourist-${nowMs.toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  const originCity = pickRandom(TOURIST_ORIGIN_CITIES);
+  const windowId = getWindowIdForTime(nowMs);
+  const tourist: CityResident = {
+    id: resId,
+    name: entry.name,
+    gender: entry.gender,
+    age: generateResidentAge(`${resId}-${entry.name}`),
+    role: 'morador',
+    dayOffWeekday: 0,
+    appearance: catalogEntryToAppearance(entry, false),
+    personality: buildResidentPersonality(`${resId}-${entry.name}`, entry.gender),
+    hasMet: false,
+    greetCount: 0,
+    iceCreamsBought: 0,
+    relationship: {
+      friendship: 0,
+      romance: 0,
+      hostility: 0,
+      trust: 0,
+      sympathy: 0,
+    },
+    socialStats: createDefaultSocialStats(),
+    cohabitation: createDefaultCohabitationMeta(),
+    interactionHistory: [],
+    parkRoll: {
+      windowId,
+      windowEndsAt: getWindowEndForId(windowId),
+      inPark: true,
+      offParkState: 'at_home',
+    },
+    isTouristVisitor: true,
+    touristOriginCity: originCity,
+    unlockedPhoneContact: false,
+    futureHomeHouseId: 'tourist',
+    householdBond: null,
+    futureJobMeta: {
+      occupationLabel: `Turista (${originCity})`,
+      canOfferPartTimeGig: false,
+    },
+  };
+
+  return {
+    nextState: {
+      ...state,
+      residents: [...prunedResidents, tourist],
+    },
+    spawnedTourist: tourist,
+  };
+}
+
+export function applyNeighborWalkToParkOverride(
+  state: CityResidentsSaveState,
+  residentId: string,
+  nowMs: number = Date.now()
+): CityResidentsSaveState {
+  const until = nowMs + 10 * 60 * 1000;
+  return {
+    ...state,
+    residents: state.residents.map((r) =>
+      r.id === residentId ? { ...r, parkOverrideUntil: until } : r
+    ),
+  };
+}
+
+export interface OutgoingPhoneCallResult {
+  nextState: CityResidentsSaveState;
+  resident: CityResident | null;
+  answered: boolean;
+  accepted: boolean;
+  action: 'chat' | 'invite_visit';
+  speechLine: string;
+  statusText: string;
+  petMentalDelta: number;
+  petAffinityDelta: number;
+}
+
+export function evaluateOutgoingPhoneCall(
+  state: CityResidentsSaveState,
+  residentId: string,
+  action: 'chat' | 'invite_visit',
+  petName: string,
+  nowMs: number = Date.now()
+): OutgoingPhoneCallResult {
+  const idx = state.residents.findIndex((r) => r.id === residentId);
+  if (idx < 0) {
+    return {
+      nextState: state,
+      resident: null,
+      answered: false,
+      accepted: false,
+      action,
+      speechLine: 'Número indisponível no momento.',
+      statusText: 'Contato não encontrado.',
+      petMentalDelta: 0,
+      petAffinityDelta: 0,
+    };
+  }
+
+  const target = state.residents[idx];
+  const safePet = petName.trim() || 'seu pet';
+  const rel = target.relationship;
+  const nowDate = new Date(nowMs);
+  const workingNow = !target.isTouristVisitor && isResidentOnWorkSchedule(target, nowDate);
+  const cooldownMs = getResidentSocialCooldownRemainingMs(target, nowMs);
+
+  if (rel.hostility >= 65) {
+    return {
+      nextState: state,
+      resident: target,
+      answered: false,
+      accepted: false,
+      action,
+      speechLine: 'Chamada recusada imediatamente...',
+      statusText: `${target.name} não quis atender por causa da rivalidade.`,
+      petMentalDelta: -1,
+      petAffinityDelta: 0,
+    };
+  }
+
+  // Answer probability scaled by relationship tier
+  const answerProb =
+    rel.friendship >= 80 || rel.romance >= 70
+      ? 0.96
+      : rel.friendship >= 50
+        ? 0.9
+        : rel.friendship >= 25
+          ? 0.72
+          : 0.5;
+
+  const adjustedAnswerProb = workingNow ? answerProb * 0.65 : answerProb;
+  const answered = Math.random() < adjustedAnswerProb;
+
+  if (!answered) {
+    return {
+      nextState: state,
+      resident: target,
+      answered: false,
+      accepted: false,
+      action,
+      speechLine: 'Chamou até cair na caixa postal... ninguém atendeu agora.',
+      statusText: `${target.name} não atendeu a ligação.`,
+      petMentalDelta: 0,
+      petAffinityDelta: 0,
+    };
+  }
+
+  if (cooldownMs > 0) {
+    return {
+      nextState: state,
+      resident: target,
+      answered: true,
+      accepted: false,
+      action,
+      speechLine: `Oi ${safePet}! Acabamos de conversar bastante hoje, preciso descansar um pouco agora. Depois nos falamos!`,
+      statusText: `${target.name} atendeu, mas preferiu descansar da conversa por agora.`,
+      petMentalDelta: 1,
+      petAffinityDelta: 0,
+    };
+  }
+
+  if (action === 'chat') {
+    const chatProb =
+      rel.friendship >= 80 || rel.romance >= 70
+        ? 0.96
+        : rel.friendship >= 50
+          ? 0.9
+          : rel.friendship >= 25
+            ? 0.75
+            : 0.5;
+    const accepted = Math.random() < (workingNow ? chatProb * 0.7 : chatProb);
+
+    if (!accepted) {
+      return {
+        nextState: state,
+        resident: target,
+        answered: true,
+        accepted: false,
+        action,
+        speechLine: workingNow
+          ? `Oi! Estou no meio do expediente agora, não consigo bater papo direito. Falamos depois!`
+          : `Oi! Estou bem ocupado(a) aqui em casa agora, quem sabe conversamos mais tarde?`,
+        statusText: `${target.name} atendeu, mas não podia conversar agora.`,
+        petMentalDelta: 1,
+        petAffinityDelta: 0,
+      };
+    }
+
+    const dFriend = rel.friendship >= 50 ? 3 : 2;
+    const record: CityResidentInteractionRecord = {
+      id: `phone-chat-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'talk',
+      summary: `Ligação agradável pelo telefone de casa com ${safePet}.`,
+      timestamp: nowMs,
+    };
+    const updatedTarget: CityResident = {
+      ...target,
+      relationship: {
+        ...rel,
+        friendship: Math.min(100, rel.friendship + dFriend),
+        trust: Math.min(100, rel.trust + 2),
+        sympathy: Math.min(100, rel.sympathy + 2),
+      },
+      interactionHistory: [record, ...target.interactionHistory].slice(0, 30),
+    };
+    const nextResidents = [...state.residents];
+    nextResidents[idx] = updatedTarget;
+
+    return {
+      nextState: { ...state, residents: nextResidents },
+      resident: updatedTarget,
+      answered: true,
+      accepted: true,
+      action,
+      speechLine: target.isTouristVisitor
+        ? `Alô, ${safePet}!! Que surpresa boa receber sua ligação aqui em ${target.touristOriginCity ?? 'minha cidade'}! Batemos um papo ótimo.`
+        : `Alô, ${safePet}! Adorei sua ligação! Ficamos colocando os assuntos do bairro em dia.`,
+      statusText: `Ligação de conversa com ${target.name} (+${dFriend} Amizade)!`,
+      petMentalDelta: 7,
+      petAffinityDelta: 0.8,
+    };
+  }
+
+  // action === 'invite_visit'
+  if (workingNow) {
+    return {
+      nextState: state,
+      resident: target,
+      answered: true,
+      accepted: false,
+      action,
+      speechLine: `Poxa, ainda estou no horário de trabalho agora! Me chama fora do expediente ou na minha folga!`,
+      statusText: `${target.name} está trabalhando no momento e não pode visitar.`,
+      petMentalDelta: 1,
+      petAffinityDelta: 0,
+    };
+  }
+
+  if (target.isTouristVisitor && rel.friendship < 40) {
+    return {
+      nextState: state,
+      resident: target,
+      answered: true,
+      accepted: false,
+      action,
+      speechLine: `Moro em ${target.touristOriginCity ?? 'outra cidade'}, então viajar até aí pede uma amizade mais forte primeiro! Quem sabe quando estivermos mais próximos?`,
+      statusText: `${target.name} mora fora da cidade e precisa de mais amizade para viajar até sua casa.`,
+      petMentalDelta: 1,
+      petAffinityDelta: 0,
+    };
+  }
+
+  const visitProb = target.isTouristVisitor
+    ? rel.friendship >= 75
+      ? 0.52
+      : 0.32
+    : rel.friendship >= 80 || rel.romance >= 70
+      ? 0.94
+      : rel.friendship >= 50
+        ? 0.85
+        : rel.friendship >= 25
+          ? 0.45
+          : 0.12;
+
+  const accepted = Math.random() < visitProb;
+
+  if (!accepted) {
+    return {
+      nextState: state,
+      resident: target,
+      answered: true,
+      accepted: false,
+      action,
+      speechLine: target.isTouristVisitor
+        ? `Hoje fica difícil pegar estrada de ${target.touristOriginCity ?? 'longe'} até aí, mas vamos mantendo contato!`
+        : `Hoje acabei me enrolando com uns afazeres por aqui, mas combinamos uma visita numa próxima!`,
+      statusText: `${target.name} agradeceu o convite, mas não pôde visitar hoje.`,
+      petMentalDelta: 1,
+      petAffinityDelta: 0,
+    };
+  }
+
+  const record: CityResidentInteractionRecord = {
+    id: `phone-visit-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+    kind: 'talk',
+    summary: `Aceitou o convite por telefone para visitar a casa de ${safePet}!`,
+    timestamp: nowMs,
+  };
+  const updatedTarget: CityResident = {
+    ...target,
+    relationship: {
+      ...rel,
+      friendship: Math.min(100, rel.friendship + 3),
+      trust: Math.min(100, rel.trust + 2),
+      sympathy: Math.min(100, rel.sympathy + 3),
+    },
+    interactionHistory: [record, ...target.interactionHistory].slice(0, 30),
+  };
+  const nextResidents = [...state.residents];
+  nextResidents[idx] = updatedTarget;
+
+  return {
+    nextState: { ...state, residents: nextResidents },
+    resident: updatedTarget,
+    answered: true,
+    accepted: true,
+    action,
+    speechLine: target.isTouristVisitor
+      ? `Sabe de uma coisa? Vou pegar a estrada de ${target.touristOriginCity ?? 'minha cidade'} agora mesmo para visitar vocês!`
+      : `Com certeza!! Já estou saindo daqui e chego aí na sua casa em um instante, ${safePet}!`,
+    statusText: `${target.name} aceitou visitar sua casa!`,
+    petMentalDelta: 10,
+    petAffinityDelta: 1.2,
   };
 }
 

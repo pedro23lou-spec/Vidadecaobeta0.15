@@ -35,6 +35,32 @@ export const WORK_GATE = {
   radius: 40,
 };
 
+export const HOUSE_MAILBOX = {
+  x: 1326,
+  y: 448,
+  approachX: 1286,
+  approachY: 468,
+  radius: 28,
+};
+
+export const INDOOR_TRASH = {
+  x: 818,
+  y: 508,
+  approachX: 786,
+  approachY: 534,
+  radius: 22,
+};
+
+export const OUTDOOR_TRASH = {
+  x: 1326,
+  y: 594,
+  approachX: 1284,
+  approachY: 584,
+  radius: 28,
+};
+
+export const TRASH_CYCLE_ACTIVE_SECONDS = 30 * 60; // 30 minutos ativos acumulados
+
 export const DEFAULT_APPEARANCE: PetAppearance = {
   primaryColor: '#FFE3BF',
   secondaryColor: '#F6C08E',
@@ -2944,5 +2970,17 @@ export function buildReturnFromGatePath(
   const indoorGoal = getHouseReturnDestination(houseTier, furniture);
   const indoorPath = findPath(approach, indoorGoal, houseTier);
   return [approach, ...indoorPath];
+}
+
+export function isPointOnMailbox(point: Vec2): boolean {
+  return Math.hypot(point.x - HOUSE_MAILBOX.x, point.y - HOUSE_MAILBOX.y) <= HOUSE_MAILBOX.radius;
+}
+
+export function isPointOnIndoorTrash(point: Vec2): boolean {
+  return Math.hypot(point.x - INDOOR_TRASH.x, point.y - INDOOR_TRASH.y) <= INDOOR_TRASH.radius;
+}
+
+export function isPointOnOutdoorTrash(point: Vec2): boolean {
+  return Math.hypot(point.x - OUTDOOR_TRASH.x, point.y - OUTDOOR_TRASH.y) <= OUTDOOR_TRASH.radius;
 }
 

@@ -181,8 +181,11 @@ export const SocialHubModal: React.FC<SocialHubModalProps> = ({
       (r) => r.futureHomeHouseId === 'house-1' && r.cohabitation?.cohabiting
     ) ?? null;
 
-  const metCount = residents.filter((r) => r.hasMet).length;
-  const bondCount = residents.filter(
+  const visibleResidents = residents.filter(
+    (r) => !r.isTouristVisitor || r.hasMet
+  );
+  const metCount = visibleResidents.filter((r) => r.hasMet).length;
+  const bondCount = visibleResidents.filter(
     (r) =>
       r.hasMet &&
       (r.relationship.friendship >= 25 ||
@@ -190,12 +193,12 @@ export const SocialHubModal: React.FC<SocialHubModalProps> = ({
         Boolean(r.cohabitation?.cohabiting) ||
         getComplementaryBonds(r).length > 0)
   ).length;
-  const inParkCount = residents.filter((r) => {
+  const inParkCount = visibleResidents.filter((r) => {
     const st = statusMap.get(r.id);
     return st === 'strolling_park' || st === 'at_cart';
   }).length;
 
-  const filteredResidents = residents
+  const filteredResidents = visibleResidents
     .filter((res) => {
       if (filter === 'met') return res.hasMet;
       if (filter === 'bonds') {
@@ -296,7 +299,7 @@ export const SocialHubModal: React.FC<SocialHubModalProps> = ({
                 : 'bg-[#EFE8DC] text-[#5C5044] hover:bg-[#E5DDD0]'
             }`}
           >
-            Todos ({residents.length})
+            Todos ({visibleResidents.length})
           </button>
           <button
             type="button"
@@ -455,12 +458,20 @@ export const SocialHubModal: React.FC<SocialHubModalProps> = ({
                               );
                             })()}
                             {res.hasMet && (
-                              <span className="px-1.5 py-0.5 rounded bg-[#EFE8DC] text-[#5C5044] text-[9.5px] font-semibold">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                  res.isTouristVisitor
+                                    ? 'bg-sky-100 text-sky-900'
+                                    : 'bg-[#EFE8DC] text-[#5C5044]'
+                                }`}
+                              >
                                 {isCohabiting
                                   ? '🏡 Casa Nº 101'
-                                  : houseMeta
-                                    ? `🏠 ${houseMeta.number}`
-                                    : '🏠 Bairro'}
+                                  : res.isTouristVisitor
+                                    ? '🧳 Turista'
+                                    : houseMeta
+                                      ? `🏠 ${houseMeta.number}`
+                                      : '🏠 Bairro'}
                               </span>
                             )}
                             {isActiveOuting && (

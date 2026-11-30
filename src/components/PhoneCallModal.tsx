@@ -1,5 +1,13 @@
-import React from 'react';
-import { PhoneCall, PhoneOff } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Home, Phone, PhoneCall, PhoneOff, X } from 'lucide-react';
+import type { CityResident } from '../types/game';
+import {
+  getRelationshipTierLabel,
+  getResidentParkStatus,
+  getResidentStatusLabel,
+  type OutgoingPhoneCallResult,
+} from '../services/cityResidents';
+import { ResidentPortrait } from './ParkResidentModal';
 import { useMenuOpenGuard } from '../hooks/useMenuOpenGuard';
 
 export interface ActivePhoneCall {
@@ -19,31 +27,232 @@ export interface AnsweredPhoneCallCard {
 
 interface PhoneCallModalProps {
   isOpen: boolean;
+  mode?: 'incoming' | 'hub';
   call: ActivePhoneCall | null;
   answeredCard?: AnsweredPhoneCallCard | null;
   petName: string;
+  residents?: CityResident[];
+  activeHomeVisitorId?: string | null;
   onAnswer: () => void;
   onIgnore: () => void;
   onCloseAnswered?: () => void;
+  onCloseHub?: () => void;
+  onCallChat?: (residentId: string) => OutgoingPhoneCallResult;
+  onCallInviteVisit?: (residentId: string) => OutgoingPhoneCallResult;
 }
 
 export const PhoneCallModal: React.FC<PhoneCallModalProps> = ({
   isOpen,
+  mode = 'incoming',
   call,
   answeredCard = null,
   petName,
+  residents = [],
+  activeHomeVisitorId = null,
   onAnswer,
   onIgnore,
   onCloseAnswered,
+  onCloseHub,
+  onCallChat,
+  onCallInviteVisit,
 }) => {
-  const activeId = answeredCard ? `answered:${answeredCard.call.id}` : call?.id ?? null;
+  const [hubFeedback, setHubFeedback] = useState<OutgoingPhoneCallResult | null>(null);
+  const [lastDialedId, setLastDialedId] = useState<string | null>(null);
+
+  const activeId =
+    mode === 'hub'
+      ? 'phone-hub'
+      : answeredCard
+        ? `answered:${answeredCard.call.id}`
+        : call?.id ?? null;
+
   const { guard } = useMenuOpenGuard(
-    isOpen && Boolean(call || answeredCard),
-    750,
+    isOpen && Boolean(mode === 'hub' || call || answeredCard),
+    650,
     activeId
   );
 
-  if (!isOpen || (!call && !answeredCard)) return null;
+  useEffect(() => {
+    if (!isOpen || mode !== 'hub') {
+      setHubFeedback(null);
+      setLastDialedId(null);
+    }
+  }, [isOpen, mode]);
+
+  const contacts = useMemo(() => {
+    return residents
+      .filter(
+        (r) =>
+          r.hasMet &&
+          !(r.futureHomeHouseId === 'house-1' && r.cohabitation?.cohabiting) &&
+          (!r.isTouristVisitor || r.unlockedPhoneContact)
+      )
+      .slice()
+      .sort((a, b) => b.relationship.friendship - a.relationship.friendship);
+  }, [residents]);
+
+  if (!isOpen) return null;
+
+  if (mode === 'hub') {
+    const nowDate = new Date();
+    return (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[#1B1612]/65 backdrop-blur-xs"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Telefone da Casa — Ligar para Contatos"
+        onClick={guard((e) => {
+          if (e.target === e.currentTarget) (onCloseHub ?? onIgnore)();
+        })}
+      >
+        <div className="w-full max-w-lg max-h-[88dvh] bg-[#FAF7F2] border-2 border-[#DFD5C5] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+          <div className="px-5 py-3.5 bg-[#F5EFE6] border-b border-[#E5DDD0] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-sky-700 text-white flex items-center justify-center shrink-0">
+                <Phone className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display font-bold text-base text-[#2B2520] truncate">
+                  ☎️ Telefone da Casa
+                </h2>
+                <p className="text-[11px] text-[#6C6054] truncate">
+                  Ligue para conhecidos, amigos ou turistas para bater papo ou convidar para casa.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={guard(() => (onCloseHub ?? onIgnore)())}
+              aria-label="Fechar telefone"
+              className="p-2 rounded-xl text-[#6C6054] hover:text-[#2B2520] hover:bg-[#E5DDD0] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
+            {hubFeedback && (
+              <div
+                className={`p-3.5 rounded-2xl border-2 text-xs space-y-1 ${
+                  hubFeedback.answered && hubFeedback.accepted
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                    : hubFeedback.answered
+                      ? 'bg-amber-50 border-amber-300 text-amber-950'
+                      : 'bg-stone-100 border-stone-300 text-stone-800'
+                }`}
+              >
+                <div className="font-bold">
+                  {hubFeedback.answered
+                    ? hubFeedback.accepted
+                      ? `📞 ${hubFeedback.resident?.name ?? 'Contato'} atendeu:`
+                      : `📞 ${hubFeedback.resident?.name ?? 'Contato'} atendeu, mas:`
+                    : `📵 ${hubFeedback.resident?.name ?? 'Contato'} não atendeu:`}
+                </div>
+                <p className="leading-snug">“{hubFeedback.speechLine}”</p>
+                <p className="text-[11px] font-semibold opacity-90 pt-0.5">
+                  {hubFeedback.statusText}
+                </p>
+              </div>
+            )}
+
+            {contacts.length === 0 ? (
+              <div className="p-5 rounded-2xl bg-white border border-[#E5DDD0] text-center space-y-1.5">
+                <p className="text-2xl">📖</p>
+                <p className="font-bold text-sm text-[#2B2520]">Agenda ainda vazia</p>
+                <p className="text-xs text-[#6C6054] leading-relaxed">
+                  Vá ao Parque Municipal ou caminhe pela cidade para conhecer moradores e destravar novos contatos telefônicos!
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {contacts.map((res) => {
+                  const status = getResidentParkStatus(res, nowDate);
+                  const isVisitingNow = activeHomeVisitorId === res.id;
+                  const isBusyHighlight = lastDialedId === res.id;
+                  return (
+                    <div
+                      key={res.id}
+                      className={`p-3 rounded-2xl bg-white border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isBusyHighlight ? 'border-sky-400 shadow-xs' : 'border-[#E5DDD0]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-2xl bg-[#FAF7F2] border border-[#DFD5C5] flex items-center justify-center shrink-0">
+                          <ResidentPortrait
+                            resident={res}
+                            isVendorOnDuty={status === 'at_cart'}
+                            size={46}
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-sm text-[#2B2520] truncate">
+                              {res.name}
+                            </span>
+                            {res.isTouristVisitor && (
+                              <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[9.5px] font-bold">
+                                🧳 Turista
+                              </span>
+                            )}
+                            <span className="px-1.5 py-0.5 rounded bg-[#EFE8DC] text-[#5C5044] text-[10px] font-semibold">
+                              {getRelationshipTierLabel(res)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#6C6054] truncate">
+                            {isVisitingNow
+                              ? `🏡 Visitando sua casa agora!`
+                              : getResidentStatusLabel(res, status)}
+                          </p>
+                          <div className="text-[10px] text-[#7A6E61] flex items-center gap-2 mt-0.5 tabular-nums">
+                            <span>💛 Amizade {res.relationship.friendship}</span>
+                            {res.relationship.romance > 0 && (
+                              <span>💘 Romance {res.relationship.romance}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={guard(() => {
+                            if (!onCallChat) return;
+                            setLastDialedId(res.id);
+                            const result = onCallChat(res.id);
+                            setHubFeedback(result);
+                          })}
+                          className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <PhoneCall className="w-3.5 h-3.5" />
+                          Conversar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isVisitingNow}
+                          onClick={guard(() => {
+                            if (!onCallInviteVisit) return;
+                            setLastDialedId(res.id);
+                            const result = onCallInviteVisit(res.id);
+                            setHubFeedback(result);
+                          })}
+                          className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:bg-stone-300 disabled:text-stone-600 disabled:cursor-not-allowed text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          <Home className="w-3.5 h-3.5" />
+                          {isVisitingNow ? 'Em Casa' : 'Convidar'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!call && !answeredCard) return null;
 
   if (answeredCard) {
     const { call: answeredCall, petReply, affinityGain } = answeredCard;

@@ -8,7 +8,6 @@ import {
   Droplets,
   HeartPulse,
   Lock,
-  Mail,
   MessageCircle,
   Move,
   RotateCw,
@@ -94,7 +93,7 @@ interface InventoryBarProps {
   fridgeTotalCount: number;
   utilitiesCut: boolean;
   hasToolkit?: boolean;
-  hasUnpaidBill: boolean;
+  hasUnpaidBill?: boolean;
   billDueSoon?: boolean;
   unreadMailCount?: number;
   onOpenInventory: () => void;
@@ -102,7 +101,7 @@ interface InventoryBarProps {
   onOpenCooking: (id: string) => void;
   onCallTechnician: (id: string) => void;
   onOpenRepairMinigame: (id: string) => void;
-  onOpenMailbox: () => void;
+  onOpenMailbox?: () => void;
   onOpenDiary: (id: string) => void;
   onOpenBookshelf?: (id: string) => void;
   onOpenCollabPaint: () => void;
@@ -127,6 +126,7 @@ interface InventoryBarProps {
   onWaterIndoorPot?: (id: string) => void;
   phoneRinging?: boolean;
   onAnswerPhone?: () => void;
+  onOpenPhoneHub?: () => void;
   dirtyDishes: number;
   onWashHands: (id: string) => void;
   onWashDishes: (id: string) => void;
@@ -190,15 +190,15 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
   fridgeTotalCount,
   utilitiesCut,
   hasToolkit = false,
-  hasUnpaidBill,
-  billDueSoon = false,
-  unreadMailCount = 0,
+  hasUnpaidBill: _hasUnpaidBill = false,
+  billDueSoon: _billDueSoon = false,
+  unreadMailCount: _unreadMailCount = 0,
   onOpenInventory,
   onOpenFridge,
   onOpenCooking,
   onCallTechnician,
   onOpenRepairMinigame,
-  onOpenMailbox,
+  onOpenMailbox: _onOpenMailbox,
   onOpenDiary,
   onOpenBookshelf,
   onOpenCollabPaint,
@@ -223,6 +223,7 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
   onWaterIndoorPot,
   phoneRinging = false,
   onAnswerPhone,
+  onOpenPhoneHub,
   dirtyDishes,
   onWashHands,
   onWashDishes,
@@ -923,6 +924,15 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
                       📞 Atender Ligação
                     </button>
                   )}
+                  {!isBroken && onOpenPhoneHub && (
+                    <button
+                      type="button"
+                      onClick={guardMenuAction(onOpenPhoneHub)}
+                      className="px-3.5 py-1.5 rounded-xl bg-sky-700 text-white hover:bg-sky-800 transition-colors cursor-pointer whitespace-nowrap font-bold"
+                    >
+                      ☎️ Ligar / Convidar
+                    </button>
+                  )}
                 </>
               )}
 
@@ -1273,8 +1283,8 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
           aria-hidden="true"
         />
 
-        {/* Right: Action Buttons (5 compact buttons — food via Fridge, furniture/reforms via Build) */}
-        <div className="w-full lg:w-auto grid grid-cols-3 sm:grid-cols-5 gap-1.5 shrink-0">
+        {/* Right: Action Buttons (4 compact buttons — mail via physical Mailbox, food via Fridge, furniture via Build) */}
+        <div className="w-full lg:w-auto grid grid-cols-2 sm:grid-cols-4 gap-1.5 shrink-0">
           <DockActionButton
             label="Desejos"
             Icon={Star}
@@ -1313,30 +1323,6 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
             badgeText={`⚡${socialBattery}`}
             badgeTone={socialBattery <= 0 ? 'danger' : 'dark'}
             title={`Conversar com ${petName} (Bateria Social: ${socialBattery}/${socialBatteryMax})`}
-          />
-
-          <DockActionButton
-            label="Correio"
-            Icon={Mail}
-            onClick={onOpenMailbox}
-            danger={utilitiesCut}
-            alertHighlight={!utilitiesCut && (hasUnpaidBill || unreadMailCount > 0)}
-            alertDot={!utilitiesCut && (billDueSoon || unreadMailCount > 0)}
-            badgeText={
-              utilitiesCut
-                ? 'Cortado'
-                : hasUnpaidBill
-                  ? billDueSoon
-                    ? 'Vencendo'
-                    : 'Conta'
-                  : unreadMailCount > 0
-                    ? unreadMailCount === 1
-                      ? 'Carta'
-                      : `${unreadMailCount} Cartas`
-                    : undefined
-            }
-            badgeTone={utilitiesCut ? 'danger' : 'amber'}
-            title="Correio, Contas de Luz/Água & Cartinhas"
           />
         </div>
       </nav>

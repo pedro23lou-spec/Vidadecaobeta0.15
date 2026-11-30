@@ -25,6 +25,8 @@ import {
   getWallsForTier,
   getWindowsForTier,
   getZonesForTier,
+  HOUSE_MAILBOX,
+  INDOOR_TRASH,
   isBathFurniture,
   isComputerFurniture,
   isIndoorOnlyFurniture,
@@ -36,6 +38,7 @@ import {
   NAV_CELL_SIZE,
   NAV_COLS,
   NAV_ROWS,
+  OUTDOOR_TRASH,
   snapToGridCenter,
   sortFurnitureLayers,
   STATIC_OBSTACLES,
@@ -141,6 +144,24 @@ export interface RenderOptions {
     lookY: number;
     isHighlighted?: boolean;
   } | null;
+  visitingGuest?: {
+    appearance: CityResidentAppearance;
+    name: string;
+    x: number;
+    y: number;
+    walkCycle: number;
+    isMoving: boolean;
+    lookX: number;
+    lookY: number;
+    isHighlighted?: boolean;
+    isTourist?: boolean;
+  } | null;
+  unreadMailCount?: number;
+  hasUnpaidBill?: boolean;
+  hoveredMailbox?: boolean;
+  trashIndoorFull?: boolean;
+  hoveredIndoorTrash?: boolean;
+  hoveredOutdoorTrash?: boolean;
   notices: FloatingNotice[];
   hearts: HeartParticle[];
 }
@@ -831,6 +852,253 @@ function drawWorkGate(
     ctx.fillStyle = '#FFFFFF';
     ctx.fillText(petOutInCityLabel, gx - bw / 2 - 14, gy);
   }
+}
+
+function drawMailboxFixture(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  unreadMailCount = 0,
+  hasUnpaidBill = false,
+  hovered = false
+): void {
+  const mx = HOUSE_MAILBOX.x;
+  const my = HOUSE_MAILBOX.y;
+
+  ctx.save();
+  // Ground shadow
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(mx, my + 16, 15, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Wooden post
+  drawRoundedRect(ctx, mx - 4, my - 4, 8, 20, 3);
+  ctx.fillStyle = '#7C4D2B';
+  ctx.fill();
+
+  // Mailbox rounded cabinet
+  drawRoundedRect(ctx, mx - 15, my - 22, 30, 20, 7);
+  ctx.fillStyle = hovered ? '#F59E0B' : '#334155';
+  ctx.fill();
+  ctx.strokeStyle = hovered ? '#FEF3C7' : '#1E293B';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Mail slot & subtle envelope detail
+  drawRoundedRect(ctx, mx - 9, my - 15, 18, 4, 2);
+  ctx.fillStyle = '#0F172A';
+  ctx.fill();
+
+  // Red signal flag (raised if unread letters or unpaid bill)
+  const hasAlert = unreadMailCount > 0 || hasUnpaidBill;
+  ctx.strokeStyle = '#EF4444';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  if (hasAlert) {
+    ctx.moveTo(mx + 14, my - 12);
+    ctx.lineTo(mx + 14, my - 28);
+  } else {
+    ctx.moveTo(mx + 14, my - 12);
+    ctx.lineTo(mx + 22, my - 12);
+  }
+  ctx.stroke();
+  ctx.fillStyle = '#EF4444';
+  ctx.beginPath();
+  ctx.arc(hasAlert ? mx + 14 : mx + 22, hasAlert ? my - 28 : my - 12, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Prominent "!" badge when there are unread letters (or pending bill warning)
+  if (unreadMailCount > 0 || hasUnpaidBill) {
+    const bob = Math.sin(timeSec * 5.2) * 3;
+    const badgeY = my - 38 + bob;
+    ctx.fillStyle = unreadMailCount > 0 ? '#DC2626' : '#D97706';
+    ctx.beginPath();
+    ctx.arc(mx, badgeY, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '900 13px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', mx, badgeY + 0.5);
+  }
+
+  if (hovered) {
+    const label = unreadMailCount > 0 ? `Correio (${unreadMailCount} nova)` : 'Caixa de Correio';
+    ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
+    const lw = ctx.measureText(label).width + 14;
+    drawRoundedRect(ctx, mx - lw / 2, my - 58, lw, 18, 6);
+    ctx.fillStyle = '#2B2520';
+    ctx.fill();
+    ctx.fillStyle = '#FAF7F2';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, mx, my - 49);
+  }
+  ctx.restore();
+}
+
+function drawOutdoorTrashBin(
+  ctx: CanvasRenderingContext2D,
+  hovered = false,
+  carryingBag = false
+): void {
+  const tx = OUTDOOR_TRASH.x;
+  const ty = OUTDOOR_TRASH.y;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.beginPath();
+  ctx.ellipse(tx, ty + 15, 16, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bin body
+  drawRoundedRect(ctx, tx - 13, ty - 14, 26, 28, 5);
+  ctx.fillStyle = hovered || carryingBag ? '#059669' : '#475569';
+  ctx.fill();
+  ctx.strokeStyle = hovered || carryingBag ? '#A7F3D0' : '#1E293B';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Vertical ribs
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(tx - 5, ty - 8);
+  ctx.lineTo(tx - 5, ty + 9);
+  ctx.moveTo(tx + 5, ty - 8);
+  ctx.lineTo(tx + 5, ty + 9);
+  ctx.stroke();
+
+  // Lid & handle
+  drawRoundedRect(ctx, tx - 15, ty - 19, 30, 7, 3);
+  ctx.fillStyle = '#334155';
+  ctx.fill();
+  drawRoundedRect(ctx, tx - 5, ty - 23, 10, 4, 2);
+  ctx.fillStyle = '#1E293B';
+  ctx.fill();
+
+  if (hovered || carryingBag) {
+    const label = carryingBag ? 'Jogar lixo fora' : 'Lixeira Externa';
+    ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
+    const lw = ctx.measureText(label).width + 14;
+    drawRoundedRect(ctx, tx - lw / 2, ty - 44, lw, 18, 6);
+    ctx.fillStyle = carryingBag ? '#047857' : '#2B2520';
+    ctx.fill();
+    ctx.fillStyle = '#FAF7F2';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, tx, ty - 35);
+  }
+  ctx.restore();
+}
+
+function drawIndoorTrashBin(
+  ctx: CanvasRenderingContext2D,
+  timeSec: number,
+  indoorFull = false,
+  carryingBag = false,
+  hovered = false
+): void {
+  const tx = INDOOR_TRASH.x;
+  const ty = INDOOR_TRASH.y;
+  const showOverflow = indoorFull && !carryingBag;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+  ctx.beginPath();
+  ctx.ellipse(tx, ty + 11, 13, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Indoor metallic/cream kitchen bin
+  drawRoundedRect(ctx, tx - 10, ty - 10, 20, 21, 4);
+  ctx.fillStyle = hovered ? '#E2E8F0' : '#CBD5E1';
+  ctx.fill();
+  ctx.strokeStyle = showOverflow ? '#D97706' : hovered ? '#F59E0B' : '#64748B';
+  ctx.lineWidth = showOverflow || hovered ? 2 : 1.5;
+  ctx.stroke();
+
+  // Pedal accent
+  drawRoundedRect(ctx, tx - 4, ty + 8, 8, 3, 1.5);
+  ctx.fillStyle = '#475569';
+  ctx.fill();
+
+  if (showOverflow) {
+    // Bulging tied black trash sack sticking out of the indoor bin
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.ellipse(tx, ty - 14, 9, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(tx - 4, ty - 20);
+    ctx.lineTo(tx, ty - 25);
+    ctx.lineTo(tx + 4, ty - 20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(tx - 4, ty - 20);
+    ctx.lineTo(tx + 4, ty - 20);
+    ctx.stroke();
+
+    // Tilted lid
+    ctx.save();
+    ctx.translate(tx + 9, ty - 10);
+    ctx.rotate(0.55);
+    drawRoundedRect(ctx, -11, -4, 22, 5, 2.5);
+    ctx.fillStyle = '#94A3B8';
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle animated stink/full indicator wisps
+    for (let i = 0; i < 2; i++) {
+      const phase = (timeSec * 1.4 + i * 0.5) % 1;
+      ctx.strokeStyle = `rgba(101, 163, 13, ${(1 - phase) * 0.65})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      const wx = tx - 5 + i * 10 + Math.sin(timeSec * 4 + i) * 2;
+      const wy = ty - 24 - phase * 12;
+      ctx.moveTo(wx, wy + 5);
+      ctx.quadraticCurveTo(wx + 3, wy + 2, wx, wy);
+      ctx.stroke();
+    }
+
+    const pulse = 0.92 + Math.sin(timeSec * 4.5) * 0.08;
+    ctx.save();
+    ctx.translate(tx, ty - 35);
+    ctx.scale(pulse, pulse);
+    ctx.fillStyle = '#D97706';
+    drawRoundedRect(ctx, -28, -9, 56, 17, 7);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '800 9.5px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Lixo cheio!', 0, -0.5);
+    ctx.restore();
+  } else {
+    // Closed lid
+    drawRoundedRect(ctx, tx - 11, ty - 14, 22, 5, 2.5);
+    ctx.fillStyle = '#94A3B8';
+    ctx.fill();
+    if (hovered) {
+      ctx.font = '700 10.5px "Plus Jakarta Sans", sans-serif';
+      const label = 'Lixeira Interna';
+      const lw = ctx.measureText(label).width + 14;
+      drawRoundedRect(ctx, tx - lw / 2, ty - 36, lw, 18, 6);
+      ctx.fillStyle = '#2B2520';
+      ctx.fill();
+      ctx.fillStyle = '#FAF7F2';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, tx, ty - 27);
+    }
+  }
+  ctx.restore();
 }
 
 function drawStaticProps(
@@ -4874,6 +5142,33 @@ function drawPet(
     lookY: screenLookY,
   });
 
+  if (pet.carryingTrashBag) {
+    const dirX = screenLookX >= 0 ? 1 : -1;
+    const bagX = pet.x + dirX * 15;
+    const bagY = pet.y + 4 + Math.sin(pet.walkCycle * 2) * 1.8;
+    ctx.save();
+    ctx.fillStyle = '#1E293B';
+    ctx.beginPath();
+    ctx.ellipse(bagX, bagY + 4, 8.5, 9.5, dirX * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(bagX - 3.5, bagY - 4);
+    ctx.lineTo(bagX, bagY - 10);
+    ctx.lineTo(bagX + 3.5, bagY - 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(bagX - 3.5, bagY - 4);
+    ctx.lineTo(bagX + 3.5, bagY - 4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (isSwimming) {
     // Water surface line across lower body + paddling splashes
     ctx.save();
@@ -6118,6 +6413,13 @@ export function renderWorldCanvas(opts: RenderOptions): void {
     activeWalkTarget = null,
     queuedWalkTargets = [],
     cohabitingPartner = null,
+    visitingGuest = null,
+    unreadMailCount = 0,
+    hasUnpaidBill = false,
+    hoveredMailbox = false,
+    trashIndoorFull = false,
+    hoveredIndoorTrash = false,
+    hoveredOutdoorTrash = false,
     screenApproach = null,
     notices,
     hearts,
@@ -6152,8 +6454,11 @@ export function renderWorldCanvas(opts: RenderOptions): void {
   drawFloors(ctx, houseTier, roomFloors);
   drawGardenPlots(ctx, gardenPlots, activeSeedToPlant, hoveredPlotId, timeSec, hasGardeningKit);
   drawWorkGate(ctx, pet, hoveredGate, petOutInCityLabel, gateSwingOpen);
+  drawMailboxFixture(ctx, timeSec, unreadMailCount, hasUnpaidBill, hoveredMailbox);
+  drawOutdoorTrashBin(ctx, hoveredOutdoorTrash, Boolean(pet.carryingTrashBag));
   drawStaticProps(ctx, timeSec, hoveredPond, lakeCooldownMs, pondSplashUntil > Date.now(), houseTier);
   drawWalls(ctx, houseTier);
+  drawIndoorTrashBin(ctx, timeSec, trashIndoorFull, Boolean(pet.carryingTrashBag), hoveredIndoorTrash);
   drawHungArtworks(ctx, artworks, houseTier);
 
   if (!petOutInCityLabel && queuedWalkTargets.length > 0) {
@@ -6358,6 +6663,43 @@ export function renderWorldCanvas(opts: RenderOptions): void {
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#9D174D';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, 0, -0.5);
+    ctx.restore();
+  }
+
+  if (visitingGuest) {
+    drawPetResident({
+      ctx,
+      x: visitingGuest.x,
+      y: visitingGuest.y,
+      appearance: visitingGuest.appearance,
+      isVendorOnDuty: false,
+      timeSec,
+      walkCycle: visitingGuest.walkCycle,
+      isMoving: visitingGuest.isMoving,
+      scale: 1.0,
+      isHighlighted: visitingGuest.isHighlighted,
+      highlightColor: '#0284C7',
+      lookX: visitingGuest.lookX,
+      lookY: visitingGuest.lookY,
+    });
+    ctx.save();
+    ctx.translate(visitingGuest.x, visitingGuest.y - 41);
+    if (cameraRotation !== 0) {
+      ctx.rotate(-cameraRotation);
+    }
+    ctx.font = '700 10.5px "Plus Jakarta Sans", system-ui, sans-serif';
+    const labelText = `${visitingGuest.isTourist ? '🧳' : '🏡'} Visita · ${visitingGuest.name}`;
+    const pillW = Math.max(64, ctx.measureText(labelText).width + 16);
+    ctx.fillStyle = 'rgba(240, 249, 255, 0.95)';
+    ctx.strokeStyle = 'rgba(2, 132, 199, 0.55)';
+    ctx.lineWidth = 1.25;
+    drawRoundedRect(ctx, -pillW / 2, -10, pillW, 18, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#075985';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(labelText, 0, -0.5);

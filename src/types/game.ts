@@ -508,6 +508,8 @@ export interface PetState {
   /** 0..100 bathroom urgency (0 = relieved, >= 70 = urgent) */
   bathroomUrgency?: number;
   targetPlotId: string | null;
+  /** True while the pet is carrying the full trash bag out to the exterior trash bin */
+  carryingTrashBag?: boolean;
   /** Seconds remaining while grumpy after being caught or neglected */
   grumpyTimer: number;
   /** Seconds remaining while embarrassed after a bathroom accident */
@@ -803,7 +805,11 @@ export type QueuedActionKind =
   | 'clean_mess'
   | 'use_mini_lab'
   | 'pc_tech_project'
-  | 'city_gate';
+  | 'city_gate'
+  | 'open_mailbox'
+  | 'take_out_trash'
+  | 'deposit_outdoor_trash'
+  | 'open_phone_hub';
 
 export interface QueuedActionItem {
   id: string;
@@ -967,6 +973,7 @@ export type CityResidentSocialActionId =
   | 'talk_advice'
   | 'talk_deep'
   | 'talk_gossip'
+  | 'talk_relationship_status'
   // Elogiar (compliment)
   | 'compliment_style'
   | 'compliment_sympathy'
@@ -1006,13 +1013,15 @@ export type CityResidentSocialActionId =
   | 'hostile_ignore';
 
 export type ResidentPersonalityArchetype =
+  | 'intelectual'
   | 'zoeiro'
+  | 'carinhoso'
+  | 'rabugento'
   | 'fofoqueiro'
   | 'serio'
   | 'reservado'
   | 'romantico'
   | 'amigavel'
-  | 'rabugento'
   | 'curioso';
 
 export type ResidentSocialPreference = 'loves' | 'neutral' | 'dislikes';
@@ -1178,6 +1187,18 @@ export interface CityResident {
   cohabitation: CityResidentCohabitationMeta;
   interactionHistory: CityResidentInteractionRecord[];
   parkRoll: CityResidentParkRoll;
+  /** Cross-house romantic partner ID (random neighborhood romance) */
+  romanticPartnerResidentId?: string | null;
+  /** True once the player learned whether this resident is single or dating */
+  relationshipStatusRevealed?: boolean;
+  /** True for out-of-town tourists who visit Parque Municipal (5% roll on entry) */
+  isTouristVisitor?: boolean;
+  /** Origin city name when isTouristVisitor is true */
+  touristOriginCity?: string;
+  /** Unlocked contact on the player's house phone (needed for long-distance tourists) */
+  unlockedPhoneContact?: boolean;
+  /** Temporary park override timestamp (e.g. neighbor seen walking to the park on CityMap) */
+  parkOverrideUntil?: number;
   /** Residential lot assigned in the neighborhood (e.g. house-2..house-8) */
   futureHomeHouseId: string;
   /** Household bond when sharing a house with 2 or 3 pets */
@@ -1193,10 +1214,24 @@ export interface CityResident {
 }
 
 export interface CityResidentsSaveState {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   generatedAt: number;
   residents: CityResident[];
   households?: Record<string, CityHouseholdInfo>;
+  crossHouseRomancesSeeded?: boolean;
+}
+
+export interface TrashCycleState {
+  activeSecondsAccumulated: number;
+  indoorFull: boolean;
+  pestPendingOutdoorDisposal?: boolean;
+  totalEmptiedCount: number;
+}
+
+export interface HomeVisitorState {
+  residentId: string;
+  arrivedAt: number;
+  expiresAt: number;
 }
 
 export type IceCreamMenuItemId =

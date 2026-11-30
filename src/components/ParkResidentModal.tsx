@@ -148,6 +148,8 @@ export interface ParkResidentModalProps {
   houseTier: HouseTier;
   adultMode: boolean;
   isOnOutingWithThisResident?: boolean;
+  isVisitingPlayerHome?: boolean;
+  onDismissHomeVisitor?: () => void;
   interactionContext?: 'park' | 'city_map' | 'neighbor_house' | 'player_home';
   presentation?: 'full' | 'compact';
   onOpenFullInSocial?: (residentId: string) => void;
@@ -268,6 +270,8 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
   houseTier,
   adultMode,
   isOnOutingWithThisResident = false,
+  isVisitingPlayerHome = false,
+  onDismissHomeVisitor,
   interactionContext = 'park',
   presentation = 'full',
   onOpenFullInSocial,
@@ -363,7 +367,7 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
   const canInteractInPerson =
     isPresentInPark ||
     (interactionContext === 'neighbor_house' && effectiveStatus === 'at_home') ||
-    (interactionContext === 'player_home' && isCohabiting);
+    (interactionContext === 'player_home' && (isCohabiting || isVisitingPlayerHome));
   const dayOffLabel = WEEKDAY_NAMES_PT[resident.dayOffWeekday];
   const currentWeekday = new Date().getDay();
   const isDayOffToday = currentWeekday === resident.dayOffWeekday;
@@ -679,6 +683,11 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                       🍦 Sorvetes
                     </span>
                   )}
+                  {isMet && resident.isTouristVisitor && (
+                    <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[10px] font-bold">
+                      🧳 Turista
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] font-semibold text-[#5C5044] truncate">
                   {isMet
@@ -690,10 +699,26 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                     ? 'Identidade e vínculo ocultos (???)'
                     : isCohabiting
                       ? `🏡 Morando na Casa do ${petName}`
-                      : isOnOutingWithThisResident
-                        ? '🌟 Em passeio com você'
-                        : getResidentStatusLabel(resident, effectiveStatus)}
+                      : isVisitingPlayerHome
+                        ? `🏡 Visitando a Casa do ${petName}`
+                        : isOnOutingWithThisResident
+                          ? '🌟 Em passeio com você'
+                          : getResidentStatusLabel(resident, effectiveStatus)}
                 </p>
+                {isMet && resident.relationshipStatusRevealed && (() => {
+                  const partner = resident.romanticPartnerResidentId
+                    ? allResidents.find((r) => r.id === resident.romanticPartnerResidentId)
+                    : null;
+                  return (
+                    <p className="text-[10px] font-bold text-pink-800 truncate">
+                      {resident.relationship.romance >= 55
+                        ? '💘 Comprometido(a) com seu pet'
+                        : partner
+                          ? `💘 Namorando com ${partner.hasMet ? partner.name : 'alguém da cidade'}`
+                          : '✨ Solteiro(a)'}
+                    </p>
+                  );
+                })()}
               </div>
             </div>
             <button
@@ -885,6 +910,19 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                   )}
                 </div>
               </div>
+            )}
+
+            {isVisitingPlayerHome && onDismissHomeVisitor && (
+              <button
+                type="button"
+                onClick={guard(() => {
+                  onDismissHomeVisitor();
+                  onClose();
+                })}
+                className="w-full py-2 px-4 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 text-xs font-bold cursor-pointer"
+              >
+                👋 Encerrar Visita
+              </button>
             )}
 
             {/* Shortcut to Full Profile inside Social */}

@@ -44,6 +44,10 @@ import { RhythmMinigameModal } from './components/RhythmMinigameModal';
 import { ShopModal, type ShopTab, type StoreVenue } from './components/ShopModal';
 import { SocialHubModal } from './components/SocialHubModal';
 import { type SimTimeScale, TopHud, type TopHudQueueItem } from './components/TopHud';
+import {
+  TrashPestMinigameModal,
+  type TrashPestKind,
+} from './components/TrashPestMinigameModal';
 import { TvChannelModal } from './components/TvChannelModal';
 import { WishesPanel } from './components/WishesPanel';
 import { computeEarlyAbandonPayout, WorkGateModal } from './components/WorkGateModal';
@@ -93,6 +97,7 @@ import {
   TOOLKIT_SHOP_PRICE,
 } from './services/lifeSystems';
 import {
+  applyNeighborWalkToParkOverride,
   applyParkOutingActivity,
   applyResidentGreeting,
   applyResidentIceCreamGigReward,
@@ -102,6 +107,7 @@ import {
   canInviteResidentForOuting,
   canWorkWithIceCreamVendor,
   completeParkOutingSession,
+  evaluateOutgoingPhoneCall,
   formatIceCreamGigCooldown,
   generateCityResidentsState,
   getResidentParkStatus,
@@ -112,6 +118,7 @@ import {
   recordIceCreamGigPlayed,
   resetAllResidentsSocialCooldowns,
   resetIceCreamGigCooldown,
+  rollParkTouristVisitor,
   sanitizeCityResidentsState,
   syncCityResidentsWindows,
 } from './services/cityResidents';
@@ -164,6 +171,7 @@ import type {
   FurnitureType,
   GardenPlot,
   HappinessRewardId,
+  HomeVisitorState,
   HouseBillState,
   HouseFloorMap,
   HouseRoomId,
@@ -203,6 +211,7 @@ import type {
   SocialMilestoneBannerData,
   TimeOfDay,
   TraitKey,
+  TrashCycleState,
   TvChannelId,
   Vec2,
   WeatherType,
@@ -351,8 +360,10 @@ import {
   getInstrumentFamily,
   getSpawnableMessSpot,
   getTimeOfDayFromClock,
+  HOUSE_MAILBOX,
   HOUSE_TIER_REQUIRED_LEVEL,
   HOUSE_TIERS,
+  INDOOR_TRASH,
   isBathFixtureFurniture,
   isBathFurniture,
   isBedFurniture,
@@ -369,11 +380,15 @@ import {
   isPhoneFurniture,
   isPointBlocked,
   isPointInRoom,
+  isPointOnIndoorTrash,
+  isPointOnMailbox,
+  isPointOnOutdoorTrash,
   isRugFurniture,
   isStoveFurniture,
   isToiletFurniture,
   isTvFurniture,
   isYardOnlyFurniture,
+  OUTDOOR_TRASH,
   relocateOutOfBoundsFurniture,
   reorganizeFurnitureForHouseTier,
   ROOM_LABELS_BY_TIER,
@@ -381,6 +396,7 @@ import {
   snapToGridCenter,
   sortFurnitureLayers,
   syncGardenPlotsForHouseTier,
+  TRASH_CYCLE_ACTIVE_SECONDS,
   WORK_GATE,
   WORK_GIGS,
   WORLD_HEIGHT,
@@ -469,6 +485,7 @@ const STORAGE_KEYS = {
   PET_MEMORY_ENGINE: PET_MEMORY_ENGINE_STORAGE_KEY,
   CAFETERIA_ATTENDANTS: CAFETERIA_ATTENDANTS_STORAGE_KEY,
   ACTIVE_CAREER_TRACK: 'cantinho_pet_active_career_track_v1',
+  TRASH_CYCLE: 'cantinho_pet_trash_cycle_v1',
   LEGACY_LAST_PET: 'lastPetTime',
   LEGACY_LAST_PRAISE: 'lastPraiseTime',
   LEGACY_LAST_SOCCER: 'lastSoccerTime',
@@ -1579,6 +1596,47 @@ function loadStoredCityResidents(): CityResidentsSaveState {
   }
 }
 
+function loadStoredTrashCycleState(): TrashCycleState {
+  const fallback: TrashCycleState = {
+    activeSecondsAccumulated: 0,
+    indoorFull: false,
+    totalEmptiedCount: 0,
+  };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TRASH_CYCLE);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<TrashCycleState>;
+    const secs =
+      typeof parsed.activeSecondsAccumulated === 'number' &&
+      Number.isFinite(parsed.activeSecondsAccumulated) &&
+      parsed.activeSecondsAccumulated >= 0
+        ? parsed.activeSecondsAccumulated
+        : 0;
+    const indoorFull =
+      Boolean(parsed.indoorFull) || secs >= TRASH_CYCLE_ACTIVE_SECONDS;
+    return {
+      activeSecondsAccumulated: secs,
+      indoorFull,
+      totalEmptiedCount:
+        typeof parsed.totalEmptiedCount === 'number' &&
+        Number.isFinite(parsed.totalEmptiedCount) &&
+        parsed.totalEmptiedCount >= 0
+          ? Math.floor(parsed.totalEmptiedCount)
+          : 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function persistTrashCycleState(state: TrashCycleState): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.TRASH_CYCLE, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 function buildWishContext(
   furn: PlacedFurniture[],
   dirty: number,
@@ -1929,6 +1987,9 @@ export default function App() {
   const hoveredPlotIdRef = useRef<string | null>(null);
   const hoveredGateRef = useRef<boolean>(false);
   const hoveredPondRef = useRef<boolean>(false);
+  const hoveredMailboxRef = useRef<boolean>(false);
+  const hoveredIndoorTrashRef = useRef<boolean>(false);
+  const hoveredOutdoorTrashRef = useRef<boolean>(false);
   const selectedFurnitureIdRef = useRef<string | null>(null);
   const pendingGateCityMapRef = useRef<boolean>(false);
 
@@ -2395,6 +2456,8 @@ export default function App() {
     open: !hasExistingSave(),
     canCancel: hasExistingSave(),
   }));
+  const creatorOpenRef = useRef<boolean>(creatorState.open);
+  creatorOpenRef.current = creatorState.open;
 
   const [hasUnreadGallery, setHasUnreadGallery] = useState(false);
   const [hasUnreadDiary, setHasUnreadDiary] = useState<boolean>(() =>
@@ -2513,6 +2576,32 @@ export default function App() {
     lookX: number;
     lookY: number;
   } | null>(null);
+  const [trashCycle, setTrashCycle] = useState<TrashCycleState>(() => loadStoredTrashCycleState());
+  const trashCycleRef = useRef<TrashCycleState>(trashCycle);
+  trashCycleRef.current = trashCycle;
+  const [trashPestKind, setTrashPestKind] = useState<TrashPestKind | null>(null);
+  const trashPestKindRef = useRef<TrashPestKind | null>(null);
+  trashPestKindRef.current = trashPestKind;
+  const [phoneHubOpen, setPhoneHubOpen] = useState(false);
+  const phoneHubOpenRef = useRef(false);
+  phoneHubOpenRef.current = phoneHubOpen;
+  const [homeVisitor, setHomeVisitor] = useState<HomeVisitorState | null>(null);
+  const homeVisitorRef = useRef<HomeVisitorState | null>(null);
+  homeVisitorRef.current = homeVisitor;
+  const [homeVisitorModalId, setHomeVisitorModalId] = useState<string | null>(null);
+  const homeVisitorModalIdRef = useRef<string | null>(null);
+  homeVisitorModalIdRef.current = homeVisitorModalId;
+  const homeVisitorPosRef = useRef<{
+    x: number;
+    y: number;
+    targetX: number;
+    targetY: number;
+    pauseSec: number;
+    walkCycle: number;
+    isMoving: boolean;
+    lookX: number;
+    lookY: number;
+  } | null>(null);
   const [activeParkOuting, setActiveParkOuting] = useState<ActiveParkOuting | null>(null);
   const activeParkOutingRef = useRef<ActiveParkOuting | null>(null);
   activeParkOutingRef.current = activeParkOuting;
@@ -2614,6 +2703,7 @@ export default function App() {
   tvChannelModalIdRef.current = tvChannelModalId;
   const handleQueuedItemArrivedRef = useRef<(actionId: string) => void>(() => {});
   const advanceActionQueueRef = useRef<() => void>(() => {});
+  const completeTrashDisposalRef = useRef<(clearedPests: boolean) => void>(() => {});
   const enqueueActionRef = useRef<
     (spec: Omit<QueuedActionItem, 'id' | 'phase' | 'createdAt'>) => boolean
   >(() => false);
@@ -5481,6 +5571,7 @@ export default function App() {
   useEffect(() => {
     const saveOnExit = () => {
       persistPetSnapshot(petRef.current);
+      persistTrashCycleState(trashCycleRef.current);
     };
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
@@ -5909,6 +6000,7 @@ export default function App() {
     let gardenSyncAccum = 0;
     let happinessSyncAccum = 0;
     let saveAccum = 0;
+    let trashCycleSaveAccum = 0;
     let dustAccum = 0;
 
     const tick = (now: number) => {
@@ -5935,6 +6027,43 @@ export default function App() {
           );
         }
       } else {
+        // Persistent accumulated active play-time counter for Indoor Trash Can (30 active minutes)
+        if (!creatorOpenRef.current) {
+          const curTrash = trashCycleRef.current;
+          if (!curTrash.indoorFull) {
+            const nextSecs = curTrash.activeSecondsAccumulated + dtReal;
+            if (nextSecs >= TRASH_CYCLE_ACTIVE_SECONDS) {
+              const filledState: TrashCycleState = {
+                ...curTrash,
+                activeSecondsAccumulated: TRASH_CYCLE_ACTIVE_SECONDS,
+                indoorFull: true,
+              };
+              trashCycleRef.current = filledState;
+              setTrashCycle(filledState);
+              persistTrashCycleState(filledState);
+              trashCycleSaveAccum = 0;
+              if (activeSceneRef.current === 'home') {
+                addFloatingNotice(
+                  INDOOR_TRASH.x,
+                  INDOOR_TRASH.y - 26,
+                  '🗑️ Lixeira interna cheia! Leve o lixo lá fora.',
+                  '#D97706'
+                );
+              }
+            } else {
+              trashCycleRef.current = {
+                ...curTrash,
+                activeSecondsAccumulated: nextSecs,
+              };
+              trashCycleSaveAccum += dtReal;
+              if (trashCycleSaveAccum >= 5) {
+                trashCycleSaveAccum = 0;
+                persistTrashCycleState(trashCycleRef.current);
+              }
+            }
+          }
+        }
+
         // Advance watered backyard garden plots via real-time timestamps
         let stageChanged = false;
         let anyGrowing = false;
@@ -6362,6 +6491,9 @@ export default function App() {
             plantCareTargetLabelRef.current ||
             dishwashingOpenRef.current ||
             billMinigameOpenRef.current ||
+            trashPestKindRef.current ||
+            phoneHubOpenRef.current ||
+            homeVisitorModalIdRef.current ||
             cityMapOpenRef.current
         ),
         petMemoryEngineRef.current
@@ -6902,6 +7034,88 @@ export default function App() {
             homePartnerPosRef.current = null;
           }
 
+          // Home visitor walking indoors & automatic departure after visit duration
+          if (homeVisitorRef.current && nowMs >= homeVisitorRef.current.expiresAt) {
+            const departingRes = cityResidentsRef.current.residents.find(
+              (r) => r.id === homeVisitorRef.current?.residentId
+            );
+            homeVisitorRef.current = null;
+            homeVisitorPosRef.current = null;
+            setHomeVisitor(null);
+            setHomeVisitorModalId((curId) =>
+              curId === departingRes?.id ? null : curId
+            );
+            if (departingRes) {
+              triggerHudBubble(
+                `👋 ${departingRes.name} agradeceu a visita e voltou para casa.`,
+                'speech'
+              );
+            }
+          }
+
+          const visitingResident =
+            activeSceneRef.current === 'home' && homeVisitorRef.current
+              ? cityResidentsRef.current.residents.find(
+                  (r) => r.id === homeVisitorRef.current?.residentId
+                ) ?? null
+              : null;
+
+          if (visitingResident) {
+            if (!homeVisitorPosRef.current) {
+              const initSpot = getRandomIndoorWalkablePoint(houseTierRef.current);
+              homeVisitorPosRef.current = {
+                x: initSpot.x,
+                y: initSpot.y,
+                targetX: initSpot.x,
+                targetY: initSpot.y,
+                pauseSec: 2.0,
+                walkCycle: 0,
+                isMoving: false,
+                lookX: 0,
+                lookY: 0.4,
+              };
+            } else if (timeScaleRef.current > 0) {
+              const hv = homeVisitorPosRef.current;
+              const dtVisitor = dtReal * Math.min(2, timeScaleRef.current);
+              if (hv.pauseSec > 0) {
+                hv.pauseSec -= dtVisitor;
+                hv.isMoving = false;
+                if (hv.pauseSec <= 0) {
+                  const nextPt = getRandomIndoorWalkablePoint(houseTierRef.current);
+                  hv.targetX = nextPt.x;
+                  hv.targetY = nextPt.y;
+                }
+              } else {
+                const dxv = hv.targetX - hv.x;
+                const dyv = hv.targetY - hv.y;
+                const distv = Math.hypot(dxv, dyv);
+                if (distv <= 4) {
+                  hv.x = hv.targetX;
+                  hv.y = hv.targetY;
+                  hv.isMoving = false;
+                  hv.pauseSec = 2.6 + Math.random() * 3.4;
+                } else {
+                  const stepV = Math.min(distv, 44 * dtVisitor);
+                  hv.x += (dxv / distv) * stepV;
+                  hv.y += (dyv / distv) * stepV;
+                  hv.lookX = dxv / distv;
+                  hv.lookY = dyv / distv;
+                  hv.walkCycle += dtVisitor * 4.4;
+                  hv.isMoving = true;
+                }
+              }
+            }
+          } else {
+            homeVisitorPosRef.current = null;
+          }
+
+          const unreadMailNow = mailboxStateRef.current.letters.filter(
+            (l) => !l.read || (!l.claimed && Boolean(l.reward))
+          ).length;
+          const unpaidBillNow = Boolean(
+            houseBillStateRef.current.currentBill && !houseBillStateRef.current.currentBill.paid
+          );
+
           renderWorldCanvas({
             ctx,
             viewportWidth: rect.width,
@@ -6931,6 +7145,20 @@ export default function App() {
                     isHighlighted: homePartnerModalIdRef.current === liveInPartner.id,
                   }
                 : null,
+            visitingGuest:
+              visitingResident && homeVisitorPosRef.current
+                ? {
+                    appearance: visitingResident.appearance,
+                    name: visitingResident.name,
+                    x: homeVisitorPosRef.current.x,
+                    y: homeVisitorPosRef.current.y,
+                    walkCycle: homeVisitorPosRef.current.walkCycle,
+                    isMoving: homeVisitorPosRef.current.isMoving,
+                    lookX: homeVisitorPosRef.current.lookX,
+                    lookY: homeVisitorPosRef.current.lookY,
+                    isHighlighted: homeVisitorModalIdRef.current === visitingResident.id,
+                  }
+                : null,
             furniture: furnitureRef.current,
             houseTier: houseTierRef.current,
             roomFloors: roomFloorsRef.current,
@@ -6939,6 +7167,12 @@ export default function App() {
             activeSeedToPlant: activeSeedRef.current,
             hoveredPlotId: hoveredPlotIdRef.current,
             hoveredGate: hoveredGateRef.current,
+            unreadMailCount: unreadMailNow,
+            hasUnpaidBill: unpaidBillNow,
+            hoveredMailbox: hoveredMailboxRef.current,
+            trashIndoorFull: trashCycleRef.current.indoorFull,
+            hoveredIndoorTrash: hoveredIndoorTrashRef.current,
+            hoveredOutdoorTrash: hoveredOutdoorTrashRef.current,
             petOutInCityLabel:
               petCityLocationRef.current !== 'home' && !returningHomeFromGateRef.current
                 ? petCityLocationRef.current === 'mercado'
@@ -13825,6 +14059,15 @@ export default function App() {
     if (item.kind === 'city_gate') {
       return { x: WORK_GATE.approachX, y: WORK_GATE.approachY };
     }
+    if (item.kind === 'open_mailbox') {
+      return { x: HOUSE_MAILBOX.approachX, y: HOUSE_MAILBOX.approachY };
+    }
+    if (item.kind === 'take_out_trash') {
+      return { x: INDOOR_TRASH.approachX, y: INDOOR_TRASH.approachY };
+    }
+    if (item.kind === 'deposit_outdoor_trash') {
+      return { x: OUTDOOR_TRASH.approachX, y: OUTDOOR_TRASH.approachY };
+    }
     if (item.kind === 'open_lake' || item.kind === 'lake_swim' || (item.kind === 'lake_fish' && !item.furnitureId)) {
       return getPondApproachPoint(petRef.current, tier);
     }
@@ -14596,6 +14839,72 @@ export default function App() {
           setCityMapOpen(true);
           return;
         }
+        case 'open_mailbox': {
+          soundFx.playPlace();
+          setMailboxOpen(true);
+          return;
+        }
+        case 'open_phone_hub': {
+          soundFx.playPlace();
+          setPhoneHubOpen(true);
+          return;
+        }
+        case 'take_out_trash': {
+          if (!trashCycleRef.current.indoorFull) {
+            advanceActionQueue();
+            return;
+          }
+          pet.carryingTrashBag = true;
+          soundFx.playPlace();
+          pet.bubbleText = '🗑️ Peguei o saco de lixo! Levando para a lixeira da frente...';
+          pet.bubbleKind = 'speech';
+          pet.bubbleTimer = 3.2;
+          lastSpokenBubbleRef.current = pet.bubbleText;
+
+          const outPt = { x: OUTDOOR_TRASH.approachX, y: OUTDOOR_TRASH.approachY };
+          const convertedQueue = actionQueueRef.current.map((q) =>
+            q.id === actionId
+              ? {
+                  ...q,
+                  kind: 'deposit_outdoor_trash' as const,
+                  label: 'Depositar Lixo na Lixeira Externa',
+                  emoji: '🛍️',
+                  targetPoint: outPt,
+                  phase: 'walking' as const,
+                }
+              : q
+          );
+          actionQueueRef.current = convertedQueue;
+          setActionQueue(convertedQueue);
+          pet.pendingQueuedActionId = actionId;
+          pet.path = findPath(pet, outPt, houseTierRef.current);
+          pet.state = 'WALKING_TO_OBJECT';
+          setHudStats((prev) => ({ ...prev, state: pet.state }));
+          return;
+        }
+        case 'deposit_outdoor_trash': {
+          pet.carryingTrashBag = false;
+          soundFx.playPlace();
+          spawnParticleBurst(OUTDOOR_TRASH.x, OUTDOOR_TRASH.y - 8, 'star', 8);
+
+          if (Math.random() < 0.25) {
+            const pestKind: TrashPestKind = Math.random() < 0.5 ? 'cockroaches' : 'rats';
+            soundFx.playStartle();
+            pet.bubbleText =
+              pestKind === 'rats'
+                ? '😱 Ratos perto da lixeira! Me ajuda a espantar!'
+                : '😱 Baratas na lixeira! Vamos espantar!';
+            pet.bubbleKind = 'speech';
+            pet.bubbleTimer = 4.0;
+            lastSpokenBubbleRef.current = pet.bubbleText;
+            setTrashPestKind(pestKind);
+            return;
+          }
+
+          completeTrashDisposalRef.current(false);
+          advanceActionQueue();
+          return;
+        }
       }
     },
     [
@@ -14938,6 +15247,7 @@ export default function App() {
 
       if (idx === 0) {
         pet.pendingQueuedActionId = null;
+        pet.carryingTrashBag = false;
         activeSinkActionRef.current = null;
         activeGardenActionRef.current = null;
         pet.path = [];
@@ -15092,6 +15402,14 @@ export default function App() {
             workGateOpen ||
             quickGigOpen
           );
+        case 'open_mailbox':
+          return mailboxOpen;
+        case 'open_phone_hub':
+          return phoneHubOpen;
+        case 'take_out_trash':
+          return Boolean(pet.carryingTrashBag);
+        case 'deposit_outdoor_trash':
+          return Boolean(trashPestKind);
         default:
           return false;
       }
@@ -15121,8 +15439,10 @@ export default function App() {
     hudStats.state,
     isPetBusyForQueueStart,
     lakeActionOpen,
+    mailboxOpen,
     penaltyOpen,
     petCityLocation,
+    phoneHubOpen,
     plantCareTargetLabel,
     quickGigOpen,
     repairModal.furnitureId,
@@ -15131,6 +15451,7 @@ export default function App() {
     seedPickerPlotId,
     shopOpen,
     startQueuedItem,
+    trashPestKind,
     tvChannelModalId,
     workGateOpen,
   ]);
@@ -15343,6 +15664,20 @@ export default function App() {
     setLakeActionOpen(false);
     setActiveFishingFish(null);
     setMailboxOpen(false);
+    const resetTrash: TrashCycleState = {
+      activeSecondsAccumulated: 0,
+      indoorFull: false,
+      totalEmptiedCount: 0,
+    };
+    trashCycleRef.current = resetTrash;
+    setTrashCycle(resetTrash);
+    setTrashPestKind(null);
+    setPhoneHubOpen(false);
+    setHomeVisitor(null);
+    homeVisitorRef.current = null;
+    homeVisitorPosRef.current = null;
+    setHomeVisitorModalId(null);
+    freshPet.carryingTrashBag = false;
     setPromotionBanner(null);
     setArtworks([]);
     setDiscoveries([]);
@@ -15486,6 +15821,7 @@ export default function App() {
       localStorage.removeItem(STORAGE_KEYS.BOOK_PROGRESS);
       localStorage.removeItem(STORAGE_KEYS.ACHIEVEMENTS);
       localStorage.removeItem(STORAGE_KEYS.UNREAD_DIARY);
+      localStorage.removeItem(STORAGE_KEYS.TRASH_CYCLE);
       clearDiaryEngineStorage();
       clearCuriosityMemoryStorage();
       localStorage.removeItem(STORAGE_KEYS.LEGACY_LAST_PET);
@@ -15656,6 +15992,9 @@ export default function App() {
       const hoveredPlot = findPlotAt(worldPos);
       hoveredPlotIdRef.current = hoveredPlot ? hoveredPlot.id : null;
       hoveredGateRef.current = isPointOnWorkGate(worldPos);
+      hoveredMailboxRef.current = isPointOnMailbox(worldPos);
+      hoveredIndoorTrashRef.current = isPointOnIndoorTrash(worldPos);
+      hoveredOutdoorTrashRef.current = isPointOnOutdoorTrash(worldPos);
       hoveredPondRef.current =
         ((worldPos.x - 1142.5) / 86) ** 2 + ((worldPos.y - 262.5) / 66) ** 2 <= 1;
     } else if (worldPos && activeSeedRef.current) {
@@ -15664,12 +16003,18 @@ export default function App() {
       hoveredFurnitureIdRef.current = null;
       hoveredMessIdRef.current = null;
       hoveredGateRef.current = false;
+      hoveredMailboxRef.current = false;
+      hoveredIndoorTrashRef.current = false;
+      hoveredOutdoorTrashRef.current = false;
       hoveredPondRef.current = false;
     } else {
       hoveredFurnitureIdRef.current = null;
       hoveredMessIdRef.current = null;
       hoveredPlotIdRef.current = null;
       hoveredGateRef.current = false;
+      hoveredMailboxRef.current = false;
+      hoveredIndoorTrashRef.current = false;
+      hoveredOutdoorTrashRef.current = false;
       hoveredPondRef.current = false;
     }
 
@@ -15840,6 +16185,20 @@ export default function App() {
         }
       }
 
+      // 1c. Tapping invited phone visitor inside Pitoco's home
+      if (homeVisitorRef.current && homeVisitorPosRef.current) {
+        const distVisitor = Math.hypot(
+          worldPos.x - homeVisitorPosRef.current.x,
+          worldPos.y - homeVisitorPosRef.current.y
+        );
+        if (distVisitor <= 30) {
+          e.stopPropagation();
+          setSelectedFurnitureId(null);
+          setHomeVisitorModalId(homeVisitorRef.current.residentId);
+          return;
+        }
+      }
+
       if (buildModeRef.current) {
         const hitInBuild = findFurnitureAt(worldPos);
         pendingGateCityMapRef.current = false;
@@ -15850,6 +16209,58 @@ export default function App() {
       // 2. Clicking the Work Gate -> Pet walks to the gate, then opens City Minimap
       if (isPointOnWorkGate(worldPos)) {
         handleWalkToCityGate();
+        return;
+      }
+
+      // 2b. Clicking the physical Mailbox near the gate
+      if (isPointOnMailbox(worldPos)) {
+        enqueueActionRef.current({
+          kind: 'open_mailbox',
+          label: 'Abrir Caixa de Correio',
+          emoji: '📬',
+          targetPoint: { x: HOUSE_MAILBOX.approachX, y: HOUSE_MAILBOX.approachY },
+        });
+        return;
+      }
+
+      // 2c. Clicking the Indoor or Outdoor Trash Can
+      if (isPointOnIndoorTrash(worldPos)) {
+        if (trashCycleRef.current.indoorFull) {
+          enqueueActionRef.current({
+            kind: 'take_out_trash',
+            label: 'Levar Lixo pra Fora',
+            emoji: '🗑️',
+            targetPoint: { x: INDOOR_TRASH.approachX, y: INDOOR_TRASH.approachY },
+          });
+        } else {
+          const mins = Math.floor(trashCycleRef.current.activeSecondsAccumulated / 60);
+          addFloatingNotice(
+            INDOOR_TRASH.x,
+            INDOOR_TRASH.y - 24,
+            `🗑️ Lixeira tranquila (${mins}/30 min)`,
+            '#57534E'
+          );
+        }
+        return;
+      }
+      if (isPointOnOutdoorTrash(worldPos)) {
+        if (petRef.current.carryingTrashBag) {
+          enqueueActionRef.current({
+            kind: 'deposit_outdoor_trash',
+            label: 'Depositar Lixo na Lixeira Externa',
+            emoji: '🗑️',
+            targetPoint: { x: OUTDOOR_TRASH.approachX, y: OUTDOOR_TRASH.approachY },
+          });
+        } else {
+          addFloatingNotice(
+            OUTDOOR_TRASH.x,
+            OUTDOOR_TRASH.y - 24,
+            trashCycleRef.current.indoorFull
+              ? '🗑️ Clique na lixeira de dentro para levar o lixo!'
+              : '🗑️ Lixeira externa pronta para coleta!',
+            '#57534E'
+          );
+        }
         return;
       }
 
@@ -16012,7 +16423,8 @@ export default function App() {
             }
             return;
           }
-          setSelectedFurnitureId(hit.id);
+          setSelectedFurnitureId(null);
+          setPhoneHubOpen(true);
           return;
         }
         setSelectedFurnitureId(hit.id);
@@ -16451,6 +16863,15 @@ export default function App() {
         const restoredMailbox = loadStoredMailbox(restoredPet.name);
         mailboxStateRef.current = restoredMailbox;
         setMailboxState(restoredMailbox);
+        const restoredTrash = loadStoredTrashCycleState();
+        trashCycleRef.current = restoredTrash;
+        setTrashCycle(restoredTrash);
+        setTrashPestKind(null);
+        setPhoneHubOpen(false);
+        setHomeVisitor(null);
+        homeVisitorRef.current = null;
+        homeVisitorPosRef.current = null;
+        setHomeVisitorModalId(null);
         const restoredResidents = loadStoredCityResidents();
         cityResidentsRef.current = restoredResidents;
         setCityResidents(restoredResidents);
@@ -17521,6 +17942,202 @@ export default function App() {
     return { ok: true, message };
   }, [applyAffinityGain, completeWish, persistPetSnapshot, triggerHudBubble]);
 
+  const completeTrashDisposal = useCallback(
+    (clearedPests: boolean) => {
+      const pet = petRef.current;
+      const resetTrash: TrashCycleState = {
+        activeSecondsAccumulated: 0,
+        indoorFull: false,
+        totalEmptiedCount: (trashCycleRef.current.totalEmptiedCount ?? 0) + 1,
+      };
+      trashCycleRef.current = resetTrash;
+      setTrashCycle(resetTrash);
+      persistTrashCycleState(resetTrash);
+
+      pet.carryingTrashBag = false;
+      pet.mentalEnergy = Math.min(100, pet.mentalEnergy + (clearedPests ? 6 : 3));
+      if (clearedPests) {
+        pet.hygiene = Math.min(100, (pet.hygiene ?? 100) + 6);
+        const nextCoins = coinsRef.current + 12;
+        coinsRef.current = nextCoins;
+        setCoins(nextCoins);
+        soundFx.playCheer();
+        addFloatingNotice(
+          OUTDOOR_TRASH.x,
+          OUTDOOR_TRASH.y - 30,
+          '🧹 Pragas espantadas! +12🪙 · +6% Higiene',
+          '#059669'
+        );
+        triggerHudBubble('Ufa! Lixo descartado e calçada limpinha!', 'speech');
+      } else {
+        soundFx.playPlace();
+        addFloatingNotice(
+          OUTDOOR_TRASH.x,
+          OUTDOOR_TRASH.y - 26,
+          '🗑️ Lixo colocado na lixeira da frente!',
+          '#059669'
+        );
+        triggerHudBubble('🗑️ Lixo levado para fora certinho!', 'speech');
+      }
+      incrementPersonalityCounter(pet, 'cleaningAndRepairs', 1);
+      setHudStats((prev) => ({
+        ...prev,
+        hygiene: pet.hygiene,
+        mentalEnergy: pet.mentalEnergy,
+        mood: describePetMood(pet),
+      }));
+      persistPetSnapshot(pet);
+    },
+    [addFloatingNotice, persistPetSnapshot, triggerHudBubble]
+  );
+  completeTrashDisposalRef.current = completeTrashDisposal;
+
+  const handleOutgoingCallChat = useCallback(
+    (residentId: string) => {
+      const pet = petRef.current;
+      const result = evaluateOutgoingPhoneCall(
+        cityResidentsRef.current,
+        residentId,
+        'chat',
+        pet.name,
+        Date.now()
+      );
+      if (result.nextState !== cityResidentsRef.current) {
+        cityResidentsRef.current = result.nextState;
+        setCityResidents(result.nextState);
+      }
+      if (result.petMentalDelta !== 0) {
+        pet.mentalEnergy = Math.max(0, Math.min(100, pet.mentalEnergy + result.petMentalDelta));
+      }
+      if (result.petAffinityDelta > 0) {
+        applyAffinityGain(pet, result.petAffinityDelta);
+      }
+      if (result.accepted) {
+        soundFx.playCheer();
+        pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.2);
+      } else {
+        soundFx.playPlace();
+      }
+      setHudStats((prev) => ({
+        ...prev,
+        mentalEnergy: pet.mentalEnergy,
+        affinity: pet.affinity,
+        mood: describePetMood(pet),
+      }));
+      persistPetSnapshot(pet);
+      return result;
+    },
+    [applyAffinityGain, persistPetSnapshot]
+  );
+
+  const handleOutgoingCallInviteVisit = useCallback(
+    (residentId: string) => {
+      const pet = petRef.current;
+      const result = evaluateOutgoingPhoneCall(
+        cityResidentsRef.current,
+        residentId,
+        'invite_visit',
+        pet.name,
+        Date.now()
+      );
+      if (result.nextState !== cityResidentsRef.current) {
+        cityResidentsRef.current = result.nextState;
+        setCityResidents(result.nextState);
+      }
+      if (result.petMentalDelta !== 0) {
+        pet.mentalEnergy = Math.max(0, Math.min(100, pet.mentalEnergy + result.petMentalDelta));
+      }
+      if (result.petAffinityDelta > 0) {
+        applyAffinityGain(pet, result.petAffinityDelta);
+      }
+      if (result.answered && result.accepted && result.resident) {
+        const visitorState: HomeVisitorState = {
+          residentId: result.resident.id,
+          arrivedAt: Date.now(),
+          expiresAt: Date.now() + 8 * 60 * 1000,
+        };
+        homeVisitorRef.current = visitorState;
+        setHomeVisitor(visitorState);
+        const spawn = getRandomIndoorWalkablePoint(houseTierRef.current);
+        homeVisitorPosRef.current = {
+          x: spawn.x,
+          y: spawn.y,
+          targetX: spawn.x,
+          targetY: spawn.y,
+          pauseSec: 2.0,
+          walkCycle: 0,
+          isMoving: false,
+          lookX: 0,
+          lookY: 0.4,
+        };
+        soundFx.playCheer();
+        pet.happyEyesTimer = Math.max(pet.happyEyesTimer, 2.8);
+        triggerHudBubble(
+          `🏠 ${result.resident.name} chegou para visitar nossa casa!`,
+          'speech'
+        );
+      } else {
+        soundFx.playPlace();
+      }
+      setHudStats((prev) => ({
+        ...prev,
+        mentalEnergy: pet.mentalEnergy,
+        affinity: pet.affinity,
+        mood: describePetMood(pet),
+      }));
+      persistPetSnapshot(pet);
+      return result;
+    },
+    [applyAffinityGain, persistPetSnapshot, triggerHudBubble]
+  );
+
+  const handleDismissHomeVisitor = useCallback(() => {
+    const cur = homeVisitorRef.current;
+    const res = cur
+      ? cityResidentsRef.current.residents.find((r) => r.id === cur.residentId)
+      : null;
+    homeVisitorRef.current = null;
+    homeVisitorPosRef.current = null;
+    setHomeVisitor(null);
+    setHomeVisitorModalId(null);
+    soundFx.playPlace();
+    if (res) {
+      triggerHudBubble(`👋 Até a próxima, ${res.name}!`, 'speech');
+    }
+  }, [triggerHudBubble]);
+
+  const handleEnterParkScene = useCallback(() => {
+    const pet = petRef.current;
+    const rolled = rollParkTouristVisitor(cityResidentsRef.current, Date.now(), {
+      name: pet.name,
+      catalogId: undefined,
+    });
+    if (rolled.nextState !== cityResidentsRef.current) {
+      cityResidentsRef.current = rolled.nextState;
+      setCityResidents(rolled.nextState);
+    }
+    setCityMapOpen(false);
+    setSelectedFurnitureId(null);
+    setActiveScene('park');
+    completeWish('park_outing');
+    if (rolled.spawnedTourist) {
+      triggerHudBubble(
+        `🧳 Olha só! ${rolled.spawnedTourist.name} está visitando o parque hoje!`,
+        'speech'
+      );
+    }
+  }, [completeWish, triggerHudBubble]);
+
+  const handleNeighborReachedPark = useCallback((residentId: string) => {
+    const next = applyNeighborWalkToParkOverride(
+      cityResidentsRef.current,
+      residentId,
+      Date.now()
+    );
+    cityResidentsRef.current = next;
+    setCityResidents(next);
+  }, []);
+
   return (
     <div className="fixed inset-0 w-full h-[100dvh] overflow-hidden select-none bg-[#1E1A16]">
       {activeScene === 'home' && (
@@ -17945,6 +18562,9 @@ export default function App() {
             hoveredMessIdRef.current = null;
             hoveredPlotIdRef.current = null;
             hoveredGateRef.current = false;
+            hoveredMailboxRef.current = false;
+            hoveredIndoorTrashRef.current = false;
+            hoveredOutdoorTrashRef.current = false;
             hoveredPondRef.current = false;
           }}
           onContextMenu={(e) => {
@@ -18369,6 +18989,13 @@ export default function App() {
           modalActionCooldownUntilRef.current = now + 1000;
           handleAnswerPhoneCall();
         }}
+        onOpenPhoneHub={() => {
+          const now = Date.now();
+          if (now < modalActionCooldownUntilRef.current) return;
+          modalActionCooldownUntilRef.current = now + 1000;
+          setSelectedFurnitureId(null);
+          setPhoneHubOpen(true);
+        }}
         dirtyDishes={dirtyDishes}
         onWashHands={handleWashHands}
         onWashDishes={handleWashDishes}
@@ -18627,16 +19254,29 @@ export default function App() {
       />
 
       <PhoneCallModal
-        isOpen={phoneCallModalOpen && Boolean(ringingPhoneCall || answeredPhoneCall)}
+        isOpen={
+          phoneHubOpen ||
+          (phoneCallModalOpen && Boolean(ringingPhoneCall || answeredPhoneCall))
+        }
+        mode={
+          phoneHubOpen && !ringingPhoneCall && !answeredPhoneCall
+            ? 'hub'
+            : 'incoming'
+        }
         call={ringingPhoneCall}
         answeredCard={answeredPhoneCall}
         petName={hudStats.name}
+        residents={cityResidents.residents}
+        activeHomeVisitorId={homeVisitor?.residentId ?? null}
         onAnswer={handleAnswerPhoneCall}
         onIgnore={() => handleIgnorePhoneCall()}
         onCloseAnswered={() => {
           setAnsweredPhoneCall(null);
           setPhoneCallModalOpen(false);
         }}
+        onCloseHub={() => setPhoneHubOpen(false)}
+        onCallChat={handleOutgoingCallChat}
+        onCallInviteVisit={handleOutgoingCallInviteVisit}
       />
 
       <LakeActionModal
@@ -18791,12 +19431,7 @@ export default function App() {
           }
         }}
         onGoHome={handleReturnHomeFromCity}
-        onEnterPark={() => {
-          setCityMapOpen(false);
-          setSelectedFurnitureId(null);
-          setActiveScene('park');
-          completeWish('park_outing');
-        }}
+        onEnterPark={handleEnterParkScene}
         onOpenShop={(venue, tab) => {
           setCityMapOpen(false);
           setActiveScene('home');
@@ -18821,6 +19456,8 @@ export default function App() {
         }}
         onInviteCohabitation={handleInviteCohabitation}
         onOpenResidentInSocial={(residentId) => handleOpenSocialHub(residentId)}
+        timeOfDay={timeOfDay}
+        onNeighborReachedPark={handleNeighborReachedPark}
       />
 
       {(() => {
@@ -19248,6 +19885,82 @@ export default function App() {
         onAttemptSuccess={handleDiaryLockpickSuccess}
         onAttemptFailed={handleDiaryLockpickFailed}
       />
+
+      <TrashPestMinigameModal
+        isOpen={Boolean(trashPestKind)}
+        petName={hudStats.name}
+        pestKind={trashPestKind ?? 'cockroaches'}
+        onClose={() => {
+          setTrashPestKind(null);
+          completeTrashDisposalRef.current(false);
+          advanceActionQueue();
+        }}
+        onCompleteSuccess={() => {
+          setTrashPestKind(null);
+          completeTrashDisposalRef.current(true);
+          advanceActionQueue();
+        }}
+      />
+
+      {(() => {
+        const visitor =
+          homeVisitor && homeVisitorModalId === homeVisitor.residentId
+            ? cityResidents.residents.find((r) => r.id === homeVisitor.residentId) ?? null
+            : null;
+        const visitorStatus = visitor
+          ? getResidentParkStatus(visitor, new Date())
+          : null;
+        return (
+          <ParkResidentModal
+            isOpen={Boolean(visitor)}
+            mode="resident"
+            presentation="compact"
+            resident={visitor}
+            status={visitorStatus}
+            initialShowMenu={false}
+            petName={hudStats.name}
+            coins={coins}
+            energy={hudStats.energy}
+            careerXp={hudStats.careerXp}
+            isWorking={hudStats.state === 'WORKING'}
+            workStartTime={hudStats.workStartTime}
+            workDurationMs={hudStats.workDurationMs}
+            workEndTime={hudStats.workEndTime}
+            activeWorkReward={hudStats.activeWorkReward}
+            activeWorkXp={hudStats.activeWorkXp}
+            activeWorkLabel={hudStats.activeWorkLabel}
+            houseTier={houseTier}
+            adultMode={adultMode}
+            interactionContext="player_home"
+            isVisitingPlayerHome={true}
+            onDismissHomeVisitor={handleDismissHomeVisitor}
+            allResidents={cityResidents.residents}
+            households={cityResidents.households}
+            isOnOutingWithThisResident={
+              Boolean(activeParkOuting && visitor?.id === activeParkOuting.residentId)
+            }
+            onClose={() => setHomeVisitorModalId(null)}
+            onOpenFullInSocial={(residentId) => {
+              setHomeVisitorModalId(null);
+              handleOpenSocialHub(residentId);
+            }}
+            onGreet={handleGreetParkResident}
+            onSocialAction={handleResidentSocialAction}
+            onInviteOuting={(residentId, mode) => {
+              const res = handleInviteResidentOuting(residentId, mode);
+              if (res.ok) {
+                setHomeVisitorModalId(null);
+              }
+              return res;
+            }}
+            onInviteCohabitation={handleInviteCohabitation}
+            onBuyIceCream={handleBuyParkIceCream}
+            onStartIceCreamQuickGig={handleStartIceCreamQuickGig}
+            onSelectIceCreamWorkGig={handleSelectIceCreamWorkGig}
+            onAbandonWorkEarly={handleAbandonWorkEarly}
+          />
+        );
+      })()}
 
       {debugModalOpen && (
         <div

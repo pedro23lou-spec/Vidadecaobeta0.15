@@ -31,6 +31,7 @@ import type {
   IceCreamMenuItem,
   ParkOutingMode,
   PetAppearance,
+  TimeOfDay,
   Vec2,
   WorkGig,
 } from '../types/game';
@@ -51,6 +52,7 @@ import {
 import type { ShopTab, StoreVenue } from './ShopModal';
 import { ParkResidentModal, ResidentPortrait } from './ParkResidentModal';
 import { PetPortrait } from './PetPortrait';
+import { StreetEncounterModal } from './StreetEncounterModal';
 import { useMenuOpenGuard } from '../hooks/useMenuOpenGuard';
 
 export type CityPlaceId =
@@ -143,6 +145,20 @@ interface CityMapModalProps {
   cafeteriaAttendants?: CafeteriaAttendantSlot[];
   households?: Record<string, CityHouseholdInfo>;
   onOpenResidentInSocial?: (residentId: string) => void;
+  timeOfDay?: TimeOfDay;
+  onNeighborReachedPark?: (residentId: string) => void;
+}
+
+interface StreetWalkerState {
+  residentId: string;
+  x: number;
+  y: number;
+  phase: 'walking_out' | 'at_mercado' | 'returning' | 'paused_for_encounter';
+  destination: 'mercado' | 'parque';
+  homeHouse: CityHouse;
+  waypoints: Vec2[];
+  pauseUntilMs: number;
+  busyBubble: string | null;
 }
 
 type WalkAction =
@@ -165,6 +181,7 @@ const PLAYER_HOME = CITY_HOUSES[0];
 const SIDEWALK_CORRIDORS = [184, 326, 378] as const;
 const CROSSWALK_CENTERS = [64, 244, 417, 610, 777, 904] as const;
 const MAP_WALK_SPEED_PX_PER_SEC = 270;
+const STREET_WALKER_SPEED_PX_PER_SEC = 92;
 
 function nearestCorridorY(y: number): number {
   let best: number = SIDEWALK_CORRIDORS[0];
@@ -583,6 +600,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   cafeteriaAttendants = [],
   households,
   onOpenResidentInSocial,
+  timeOfDay = 'day',
+  onNeighborReachedPark,
 }) => {
   const [selectedHouse, setSelectedHouse] = useState<CityHouse | null>(null);
   const [doorKnockFeedback, setDoorKnockFeedback] = useState<string | null>(null);
@@ -599,6 +618,8 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   const [petPos, setPetPos] = useState<Vec2>(() => initialPetPos ?? { x: PLAYER_HOME.doorX, y: PLAYER_HOME.doorY });
   const [walkingTarget, setWalkingTarget] = useState<WalkAction | null>(null);
   const [isWalking, setIsWalking] = useState(false);
+  const [streetWalker, setStreetWalker] = useState<StreetWalkerState | null>(null);
+  const [streetEncounterOpen, setStreetEncounterOpen] = useState(false);
 
   const { guard } = useMenuOpenGuard(isOpen);
   const { guard: guardHouseCard } = useMenuOpenGuard(
@@ -624,6 +645,10 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   const petPosRef = useRef<Vec2>(initialPetPos ?? { x: PLAYER_HOME.doorX, y: PLAYER_HOME.doorY });
   const waypointsRef = useRef<Vec2[]>([]);
   const pendingActionRef = useRef<WalkAction | null>(null);
+  const streetWalkerRef = useRef<StreetWalkerState | null>(null);
+  streetWalkerRef.current = streetWalker;
+  const pausedFromPhaseRef = useRef<'walking_out' | 'at_mercado' | 'returning'>('walking_out');
+  const busyBubbleTimerRef = useRef<number | null>(null);
 
   const onGoHomeRef = useRef(onGoHome);
   onGoHomeRef.current = onGoHome;
@@ -637,6 +662,12 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
   onPetMapPosChangeRef.current = onPetMapPosChange;
   const initialPetPosRef = useRef(initialPetPos);
   initialPetPosRef.current = initialPetPos;
+  const residentsRef = useRef(residents);
+  residentsRef.current = residents;
+  const activeOutingResidentIdRef = useRef(activeOutingResidentId);
+  activeOutingResidentIdRef.current = activeOutingResidentId;
+  const onNeighborReachedParkRef = useRef(onNeighborReachedPark);
+  onNeighborReachedParkRef.current = onNeighborReachedPark;
 
   const resolvePlaceIdForAction = (action: WalkAction): CityPlaceId => {
     if (action.kind === 'home') return 'home';
@@ -659,6 +690,12 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
     if (!isOpen) {
       waypointsRef.current = [];
       pendingActionRef.current = null;
+      if (busyBubbleTimerRef.current !== null) {
+        window.clearTimeout(busyBubbleTimerRef.current);
+        busyBubbleTimerRef.current = null;
+      }
+      setStreetEncounterOpen(false);
+      setStreetWalker(null);
       setSelectedHouse(null);
       setDoorKnockFeedback(null);
       setArrivalMenu(null);
@@ -680,7 +717,41 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
     setStaffViewerVenue(null);
     setContactsOpen(false);
     setSelectedResidentId(null);
+    setStreetEncounterOpen(false);
     onSyncResidentWindows?.();
+
+    // 8% chance (within 5%-10%) to spawn a neighborhood pet walking to Mercado or Parque
+    if (Math.random() < 0.08) {
+      const nowDate = new Date();
+      const eligible = residentsRef.current.filter((r) => {
+        if (r.isTouristVisitor) return false;
+        if (r.futureHomeHouseId === 'house-1') return false;
+        if (r.id === activeOutingResidentIdRef.current) return false;
+        if (isResidentOnWorkSchedule(r, nowDate)) return false;
+        if (getResidentParkStatus(r, nowDate) === 'at_cart') return false;
+        return CITY_HOUSES.some((h) => h.id === r.futureHomeHouseId && !h.isPlayerHouse);
+      });
+      if (eligible.length > 0) {
+        const chosen = eligible[Math.floor(Math.random() * eligible.length)];
+        const homeHouse = CITY_HOUSES.find((h) => h.id === chosen.futureHomeHouseId);
+        const destination: 'mercado' | 'parque' = Math.random() < 0.5 ? 'parque' : 'mercado';
+        const targetLm = CITY_LANDMARKS.find((l) => l.id === destination);
+        if (homeHouse && targetLm) {
+          const origin = { x: homeHouse.doorX, y: homeHouse.doorY };
+          setStreetWalker({
+            residentId: chosen.id,
+            x: origin.x,
+            y: origin.y,
+            phase: 'walking_out',
+            destination,
+            homeHouse,
+            waypoints: buildCityWalkPath(origin, targetLm.doorX, targetLm.doorY),
+            pauseUntilMs: 0,
+            busyBubble: null,
+          });
+        }
+      }
+    }
   }, [isOpen, onSyncResidentWindows]);
 
   useEffect(() => {
@@ -767,6 +838,125 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
       if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [isOpen, isWalking]);
+
+  // Independent sidewalk walking loop for passing neighborhood resident (5%–10% map event)
+  useEffect(() => {
+    const activePhase = streetWalker?.phase;
+    const walkerId = streetWalker?.residentId;
+    if (!isOpen || !walkerId || !activePhase || activePhase === 'paused_for_encounter') return;
+
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const tickWalker = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      const cur = streetWalkerRef.current;
+      if (!cur || cur.phase === 'paused_for_encounter') return;
+
+      if (cur.phase === 'at_mercado') {
+        if (Date.now() >= cur.pauseUntilMs) {
+          const returnPath = buildCityWalkPath(
+            { x: cur.x, y: cur.y },
+            cur.homeHouse.doorX,
+            cur.homeHouse.doorY
+          );
+          const nextState: StreetWalkerState = {
+            ...cur,
+            phase: 'returning',
+            waypoints: returnPath,
+          };
+          streetWalkerRef.current = nextState;
+          setStreetWalker(nextState);
+        } else {
+          rafId = window.requestAnimationFrame(tickWalker);
+        }
+        return;
+      }
+
+      if (cur.waypoints.length === 0) {
+        if (cur.phase === 'walking_out' && cur.destination === 'mercado') {
+          const nextState: StreetWalkerState = {
+            ...cur,
+            phase: 'at_mercado',
+            pauseUntilMs: Date.now() + 6000,
+          };
+          streetWalkerRef.current = nextState;
+          setStreetWalker(nextState);
+          return;
+        }
+        if (cur.phase === 'walking_out' && cur.destination === 'parque') {
+          const arrivedId = cur.residentId;
+          streetWalkerRef.current = null;
+          setStreetWalker(null);
+          onNeighborReachedParkRef.current?.(arrivedId);
+          return;
+        }
+        streetWalkerRef.current = null;
+        setStreetWalker(null);
+        return;
+      }
+
+      const nextPt = cur.waypoints[0];
+      const dx = nextPt.x - cur.x;
+      const dy = nextPt.y - cur.y;
+      const dist = Math.hypot(dx, dy);
+      const step = STREET_WALKER_SPEED_PX_PER_SEC * dt;
+
+      let nextX = cur.x;
+      let nextY = cur.y;
+      let nextWaypoints = cur.waypoints;
+      if (dist <= step) {
+        nextX = nextPt.x;
+        nextY = nextPt.y;
+        nextWaypoints = cur.waypoints.slice(1);
+      } else {
+        nextX = cur.x + (dx / dist) * step;
+        nextY = cur.y + (dy / dist) * step;
+      }
+
+      if (nextWaypoints.length === 0) {
+        if (cur.phase === 'walking_out' && cur.destination === 'mercado') {
+          const nextState: StreetWalkerState = {
+            ...cur,
+            x: nextX,
+            y: nextY,
+            waypoints: [],
+            phase: 'at_mercado',
+            pauseUntilMs: Date.now() + 6000,
+          };
+          streetWalkerRef.current = nextState;
+          setStreetWalker(nextState);
+          return;
+        }
+        if (cur.phase === 'walking_out' && cur.destination === 'parque') {
+          const arrivedId = cur.residentId;
+          streetWalkerRef.current = null;
+          setStreetWalker(null);
+          onNeighborReachedParkRef.current?.(arrivedId);
+          return;
+        }
+        streetWalkerRef.current = null;
+        setStreetWalker(null);
+        return;
+      }
+
+      const movedState: StreetWalkerState = {
+        ...cur,
+        x: nextX,
+        y: nextY,
+        waypoints: nextWaypoints,
+      };
+      streetWalkerRef.current = movedState;
+      setStreetWalker(movedState);
+      rafId = window.requestAnimationFrame(tickWalker);
+    };
+
+    rafId = window.requestAnimationFrame(tickWalker);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isOpen, streetWalker?.residentId, streetWalker?.phase]);
 
   if (!isOpen) return null;
 
@@ -1026,7 +1216,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
             })}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-pink-100 text-pink-950 border border-pink-300 text-xs font-bold whitespace-nowrap hover:bg-pink-200 cursor-pointer"
           >
-            👥 Vizinhos &amp; Contatos ({residents.length})
+            👥 Vizinhos &amp; Contatos ({residents.filter((r) => !r.isTouristVisitor || r.hasMet).length})
           </button>
         </div>
 
@@ -1510,6 +1700,89 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                 </span>
               </div>
             )}
+
+            {/* Passing Neighbor Walking Along City Sidewalks (5%–10% spawn chance) */}
+            {streetWalker && (() => {
+              const walkerRes = residents.find((r) => r.id === streetWalker.residentId);
+              if (!walkerRes) return null;
+              const isMovingNow =
+                streetWalker.phase === 'walking_out' || streetWalker.phase === 'returning';
+              const destBadge =
+                streetWalker.phase === 'at_mercado'
+                  ? '🛒 No mercado'
+                  : streetWalker.phase === 'returning'
+                    ? '🏠 Voltando'
+                    : streetWalker.destination === 'parque'
+                      ? '🌳 Indo p/ Parque'
+                      : '🛒 Indo p/ Mercado';
+
+              return (
+                <button
+                  type="button"
+                  onClick={guard(() => {
+                    if (streetWalker.busyBubble) return;
+                    const busy = Math.random() < 0.5;
+                    if (busy) {
+                      const hurryLines = [
+                        'Estou com pressa agora!',
+                        'Corre que já já fecha!',
+                        'Depois a gente se fala, tô correndo!',
+                        'Opa, hoje tô numa correria danada!',
+                      ];
+                      const chosenLine =
+                        hurryLines[Math.floor(Math.random() * hurryLines.length)];
+                      setStreetWalker((prev) =>
+                        prev ? { ...prev, busyBubble: chosenLine } : null
+                      );
+                      if (busyBubbleTimerRef.current !== null) {
+                        window.clearTimeout(busyBubbleTimerRef.current);
+                      }
+                      busyBubbleTimerRef.current = window.setTimeout(() => {
+                        setStreetWalker((prev) =>
+                          prev ? { ...prev, busyBubble: null } : null
+                        );
+                      }, 2600);
+                    } else {
+                      if (streetWalker.phase !== 'paused_for_encounter') {
+                        pausedFromPhaseRef.current = streetWalker.phase;
+                      }
+                      setStreetWalker((prev) =>
+                        prev
+                          ? { ...prev, phase: 'paused_for_encounter', busyBubble: null }
+                          : null
+                      );
+                      setStreetEncounterOpen(true);
+                    }
+                  })}
+                  style={{
+                    left: `${(streetWalker.x / 940) * 100}%`,
+                    top: `${(streetWalker.y / 560) * 100}%`,
+                  }}
+                  aria-label={`Vizinho caminhando: ${walkerRes.hasMet ? walkerRes.name : 'Desconhecido'}`}
+                  className="group absolute z-10 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center cursor-pointer focus:outline-none"
+                >
+                  {streetWalker.busyBubble && (
+                    <div className="mb-1 px-2.5 py-1 rounded-xl bg-white border-2 border-amber-400 text-[#2B2520] text-[10px] font-bold shadow-lg whitespace-nowrap animate-bounce">
+                      {streetWalker.busyBubble}
+                    </div>
+                  )}
+                  <div
+                    className={`rounded-full p-0.5 bg-white/95 border-2 border-emerald-600 shadow-md group-hover:scale-110 transition-transform ${
+                      isMovingNow ? 'animate-bounce' : ''
+                    }`}
+                  >
+                    <ResidentPortrait
+                      resident={walkerRes}
+                      isVendorOnDuty={false}
+                      size={36}
+                    />
+                  </div>
+                  <span className="-mt-1 px-1.5 py-0.5 rounded-md bg-emerald-800 text-white text-[9px] font-bold shadow-xs whitespace-nowrap">
+                    {walkerRes.hasMet ? walkerRes.name : 'Vizinho'} · {destBadge}
+                  </span>
+                </button>
+              );
+            })()}
           </div>
         </div>
 
@@ -2458,7 +2731,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                   <Users className="w-4 h-4 text-pink-600" />
                   <div>
                     <h3 className="font-display font-bold text-base text-[#2B2520]">
-                      Vizinhos &amp; Contatos ({residents.length})
+                      Vizinhos &amp; Contatos ({residents.filter((r) => !r.isTouristVisitor || r.hasMet).length})
                     </h3>
                     <p className="text-[11px] text-[#6C6054]">
                       Veja vínculos, interaja ou convide alguém para Sair / Encontro no Parque!
@@ -2478,8 +2751,11 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
               <div className="px-4 py-2 bg-[#FAF7F2] border-b border-[#EFE8DC] flex items-center gap-1.5 flex-wrap">
                 {(() => {
                   const nowDate = new Date();
-                  const metCount = residents.filter((r) => r.hasMet).length;
-                  const parkCount = residents.filter((r) => {
+                  const visibleContacts = residents.filter(
+                    (r) => !r.isTouristVisitor || r.hasMet
+                  );
+                  const metCount = visibleContacts.filter((r) => r.hasMet).length;
+                  const parkCount = visibleContacts.filter((r) => {
                     const st = getResidentParkStatus(r, nowDate);
                     return st === 'strolling_park' || st === 'at_cart';
                   }).length;
@@ -2494,7 +2770,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
                             : 'bg-[#EFE8DC] text-[#5C5044] hover:bg-[#E5DDD0]'
                         }`}
                       >
-                        Todos ({residents.length})
+                        Todos ({visibleContacts.length})
                       </button>
                       <button
                         type="button"
@@ -2526,6 +2802,7 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
               <div className="p-4 overflow-y-auto space-y-2.5">
                 {residents
                   .filter((res) => {
+                    if (res.isTouristVisitor && !res.hasMet) return false;
                     if (contactsFilter === 'met') return res.hasMet;
                     if (contactsFilter === 'in_park') {
                       const st = getResidentParkStatus(res, new Date());
@@ -2670,6 +2947,57 @@ export const CityMapModal: React.FC<CityMapModalProps> = ({
             onStartIceCreamQuickGig={onStartIceCreamQuickGig}
             onSelectIceCreamWorkGig={onSelectIceCreamWorkGig}
             onAbandonWorkEarly={onAbandonWorkEarly}
+          />
+        );
+      })()}
+
+      {/* Street Encounter Mini-Scene Modal */}
+      {(() => {
+        const walkerResident = streetWalker
+          ? residents.find((r) => r.id === streetWalker.residentId) ?? null
+          : null;
+        return (
+          <StreetEncounterModal
+            isOpen={streetEncounterOpen && Boolean(walkerResident)}
+            resident={walkerResident}
+            petName={petName}
+            petAppearance={avatarAppearance}
+            timeOfDay={timeOfDay}
+            onGreet={onGreetResident}
+            onSocialAction={onSocialAction}
+            onClose={(reason) => {
+              setStreetEncounterOpen(false);
+              setStreetWalker((prev) => {
+                if (!prev) return null;
+                const resumePhase = pausedFromPhaseRef.current;
+                const nextPhase =
+                  resumePhase === 'at_mercado' && Date.now() >= prev.pauseUntilMs
+                    ? 'returning'
+                    : resumePhase;
+                const nextWaypoints =
+                  nextPhase === 'returning' && prev.waypoints.length === 0
+                    ? buildCityWalkPath(
+                        { x: prev.x, y: prev.y },
+                        prev.homeHouse.doorX,
+                        prev.homeHouse.doorY
+                      )
+                    : prev.waypoints;
+                return {
+                  ...prev,
+                  phase: nextPhase,
+                  waypoints: nextWaypoints,
+                  busyBubble: reason === 'bored_or_idle' ? 'Até mais, tô indo!' : null,
+                };
+              });
+              if (reason === 'bored_or_idle') {
+                if (busyBubbleTimerRef.current !== null) {
+                  window.clearTimeout(busyBubbleTimerRef.current);
+                }
+                busyBubbleTimerRef.current = window.setTimeout(() => {
+                  setStreetWalker((prev) => (prev ? { ...prev, busyBubble: null } : null));
+                }, 2400);
+              }
+            }}
           />
         );
       })()}

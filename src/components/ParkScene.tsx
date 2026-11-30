@@ -1389,10 +1389,23 @@ export const ParkScene: React.FC<ParkSceneProps> = ({
               isMoving: st.isMoving,
               scale: 1,
               isHighlighted: propsRef.current.selectedResidentId === stroller.id,
-              highlightColor: '#059669',
+              highlightColor: stroller.isTouristVisitor ? '#7C3AED' : '#059669',
               lookX: st.lookX,
               lookY: st.lookY,
             });
+            if (stroller.isTouristVisitor) {
+              ctx.save();
+              ctx.fillStyle = 'rgba(109, 40, 217, 0.9)';
+              ctx.beginPath();
+              ctx.roundRect(st.x - 32, st.y - 54, 64, 16, 7);
+              ctx.fill();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.font = '800 9px "Quicksand", "Nunito", sans-serif';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(stroller.hasMet ? `🧳 ${stroller.name.split(' ')[0]}` : '🧳 Turista', st.x, st.y - 46);
+              ctx.restore();
+            }
           }
 
           // Active Outing / Date Companion beside Pet
