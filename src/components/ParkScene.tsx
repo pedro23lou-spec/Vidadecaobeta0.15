@@ -279,6 +279,7 @@ interface ParkSceneProps {
     ok: boolean;
     speechLine: string;
     firstContact: boolean;
+    inCooldown?: boolean;
   };
   onSocialAction: (
     residentId: string,
@@ -1719,6 +1720,27 @@ export const ParkScene: React.FC<ParkSceneProps> = ({
               Parque Municipal
             </span>
           </div>
+          {(() => {
+            const parkWeatherInfo =
+              weather === 'rainy'
+                ? { emoji: '🌧️', label: 'Chuva' }
+                : weather === 'cloudy'
+                  ? { emoji: '☁️', label: 'Nublado' }
+                  : resolvedTimeOfDay === 'night'
+                    ? { emoji: '✨', label: 'Céu Limpo' }
+                    : resolvedTimeOfDay === 'dusk'
+                      ? { emoji: '🌤️', label: 'Sol' }
+                      : { emoji: '☀️', label: 'Sol' };
+            return (
+              <div
+                title={`Clima no parque: ${parkWeatherInfo.label}`}
+                className="inline-flex items-center gap-1 bg-[#FAF7F2]/95 backdrop-blur-md border border-[#DFD5C5] rounded-2xl px-2.5 py-1.5 shadow-md text-[11px] sm:text-xs font-semibold text-[#2B2520] whitespace-nowrap"
+              >
+                <span aria-hidden="true">{parkWeatherInfo.emoji}</span>
+                <span>{parkWeatherInfo.label}</span>
+              </div>
+            );
+          })()}
           {isWorking && (
             <div className="inline-flex items-center gap-1.5 bg-amber-50/95 backdrop-blur-md border border-amber-300 rounded-2xl px-2.5 py-1.5 shadow-md text-[11px] font-bold text-amber-950 whitespace-nowrap">
               <Briefcase className="w-3.5 h-3.5 text-amber-700 shrink-0" />

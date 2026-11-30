@@ -33,7 +33,6 @@ import { CITY_HOUSES } from '../world/cityData';
 import {
   canInviteCohabitation,
   canInviteResidentForOuting,
-  canUseSocialAction,
   canWorkWithIceCreamVendor,
   formatIceCreamGigCooldown,
   getCohabitationStatus,
@@ -44,21 +43,19 @@ import {
   getRelationshipTierLabel,
   getResidentAgeDisplay,
   getResidentPersonality,
-  getResidentSocialCooldownRemainingMs,
   getResidentStatusLabel,
   getRomanceStage,
   HOUSEHOLD_BOND_META,
   ICE_CREAM_CART_META,
   ICE_CREAM_MENU,
   ICE_CREAM_WORK_GIGS,
+  isResidentAgeRevealed,
+  isSocialActionUnlockedForRelationship,
   readIceCreamGigCooldown,
   RESIDENT_SOCIAL_ACTIONS,
   WEEKDAY_NAMES_PT,
 } from '../services/cityResidents';
-import {
-  formatSocialCooldownRemaining,
-  getScaledWorkReward,
-} from '../services/lifeSystems';
+import { getScaledWorkReward } from '../services/lifeSystems';
 import { computeEarlyAbandonPayout, formatShiftRemaining } from './WorkGateModal';
 import { drawPetResident } from '../world/canvasRenderer';
 import { useMenuOpenGuard } from '../hooks/useMenuOpenGuard';
@@ -161,6 +158,7 @@ export interface ParkResidentModalProps {
     ok: boolean;
     speechLine: string;
     firstContact: boolean;
+    inCooldown?: boolean;
   };
   onSocialAction: (
     residentId: string,
@@ -296,6 +294,11 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
   } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [confirmAbandon, setConfirmAbandon] = useState(false);
+  const [sessionAgeRevealed, setSessionAgeRevealed] = useState<boolean>(() =>
+    resident ? isResidentAgeRevealed(resident) : false
+  );
+  const sessionIdRef = useRef<string>('');
+  const prevMetInSessionRef = useRef<boolean>(Boolean(resident?.hasMet));
 
   const { guard } = useMenuOpenGuard(
     isOpen,
@@ -309,6 +312,7 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) {
+      sessionIdRef.current = '';
       setSpeechBubble(null);
       setFeedbackBanner(null);
       setConfirmAbandon(false);
@@ -324,15 +328,26 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
     setConfirmAbandon(false);
   }, [isOpen, resident?.id, initialShowMenu, status]);
 
-  const hasSocialCooldownActive =
-    Boolean(resident?.socialStats?.socialCooldownUntil && resident.socialStats.socialCooldownUntil > nowMs);
+  useEffect(() => {
+    if (!isOpen || !resident) return;
+    if (sessionIdRef.current !== resident.id) {
+      sessionIdRef.current = resident.id;
+      prevMetInSessionRef.current = Boolean(resident.hasMet);
+      setSessionAgeRevealed(isResidentAgeRevealed(resident));
+      return;
+    }
+    if (!prevMetInSessionRef.current && resident.hasMet) {
+      prevMetInSessionRef.current = true;
+      setSessionAgeRevealed(isResidentAgeRevealed(resident));
+    }
+  }, [isOpen, resident]);
 
   useEffect(() => {
     if (!isOpen) return;
-    if (resident?.role !== 'sorveteiro' && !isWorking && !hasSocialCooldownActive) return;
+    if (resident?.role !== 'sorveteiro' && !isWorking) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [isOpen, resident?.role, isWorking, hasSocialCooldownActive]);
+  }, [isOpen, resident?.role, isWorking]);
 
   if (!isOpen || !resident) return null;
 
@@ -462,7 +477,25 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
   const hostilityStage = getHostilityStage(resident);
   const complementaryBonds = getComplementaryBonds(resident);
   const personality = getResidentPersonality(resident);
-  const socialCooldownMs = getResidentSocialCooldownRemainingMs(resident, nowMs);
+  const baseAgeInfo = getResidentAgeDisplay(resident);
+  const ageDecade = Math.floor(baseAgeInfo.age / 10) * 10;
+  const stableAgeInfo = !resident.hasMet
+    ? baseAgeInfo
+    : sessionAgeRevealed
+      ? {
+          age: baseAgeInfo.age,
+          revealed: true,
+          approx: false,
+          shortLabel: `${baseAgeInfo.age} anos`,
+          detailLabel: `${baseAgeInfo.age} anos`,
+        }
+      : {
+          age: baseAgeInfo.age,
+          revealed: false,
+          approx: true,
+          shortLabel: `~${ageDecade}+ anos`,
+          detailLabel: `Faixa dos ${ageDecade} anos (aproxime o vínculo para saber a idade exata)`,
+        };
   const cohabStatus = getCohabitationStatus(resident, houseTier);
   const cohabInviteCheck = canInviteCohabitation(resident, houseTier, allResidents);
   const outingCheck = canInviteResidentForOuting(
@@ -481,6 +514,13 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
   const handleGreetClick = () => {
     const res = onGreet(resident.id);
     setSpeechBubble(res.speechLine);
+    if (res.inCooldown) {
+      setFeedbackBanner({
+        text: `${resident.name} acenou de leve, mas preferiu não estender a conversa agora.`,
+        tone: 'warn',
+      });
+      return;
+    }
     setFeedbackBanner({
       text: res.firstContact
         ? `✨ Primeiro contato registrado! Identidade e ações sociais desbloqueadas.`
@@ -549,7 +589,9 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
     }
   };
 
-  const actionsForTone = RESIDENT_SOCIAL_ACTIONS.filter((a) => a.tone === socialTone);
+  const actionsForTone = RESIDENT_SOCIAL_ACTIONS.filter(
+    (a) => a.tone === socialTone && isSocialActionUnlockedForRelationship(resident, a)
+  );
   const showTabsBar = isVendorAtCart || (isVendorRole && isMet);
 
   if (presentation === 'compact' && activeView === 'profile') {
@@ -640,8 +682,8 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                 </div>
                 <p className="text-[11px] font-semibold text-[#5C5044] truncate">
                   {isMet
-                    ? `${resident.appearance.speciesLabel} · ${getResidentAgeDisplay(resident).shortLabel} · ${getRelationshipTierLabel(resident)}`
-                    : `Idade: ${getResidentAgeDisplay(resident).shortLabel} · Você ainda não conheceu este pet.`}
+                    ? `${resident.appearance.speciesLabel} · ${stableAgeInfo.shortLabel} · ${getRelationshipTierLabel(resident)}`
+                    : `Idade: ${stableAgeInfo.shortLabel} · Você ainda não conheceu este pet.`}
                 </p>
                 <p className="text-[10.5px] text-[#7A6E61] truncate">
                   {!isMet
@@ -684,12 +726,31 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
               <div className="text-[10.5px] text-[#6C6054] flex items-center justify-between gap-2 pt-0.5">
                 {isMet ? (
                   <>
-                    <span>
-                      💛 {resident.relationship.friendship} · 💘 {resident.relationship.romance} · 💢{' '}
-                      {resident.relationship.hostility}
-                    </span>
+                    <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <span aria-hidden="true">💛</span>
+                        <span className="text-[#6C6054]">Amizade</span>
+                        <strong className="tabular-nums text-[#2B2520]">
+                          {resident.relationship.friendship}
+                        </strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span aria-hidden="true">💘</span>
+                        <span className="text-[#6C6054]">Romance</span>
+                        <strong className="tabular-nums text-[#2B2520]">
+                          {resident.relationship.romance}
+                        </strong>
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <span aria-hidden="true">💢</span>
+                        <span className="text-[#6C6054]">Atrito</span>
+                        <strong className="tabular-nums text-[#2B2520]">
+                          {resident.relationship.hostility}
+                        </strong>
+                      </span>
+                    </div>
                     {adultMode && (
-                      <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9.5px] font-bold">
+                      <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[9.5px] font-bold shrink-0">
                         +18
                       </span>
                     )}
@@ -721,18 +782,7 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
               </div>
             )}
 
-            {isMet && socialCooldownMs > 0 && (
-              <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11px] flex items-center justify-between gap-2">
-                <span className="font-semibold">
-                  ⏳ {resident.name} pediu um tempo de papo agora.
-                </span>
-                <span className="font-bold tabular-nums shrink-0">
-                  {formatSocialCooldownRemaining(socialCooldownMs)}
-                </span>
-              </div>
-            )}
-
-            {/* Quick Direct Actions with Full Category Trees */}
+            {/* Quick Direct Actions with Unlocked Category Trees */}
             {!canInteractInPerson ? (
               <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950">
                 {!isMet
@@ -791,19 +841,22 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                   })}
                 </div>
 
-                {/* Progressive Sub-options for selected category */}
+                {/* Unlocked sub-options for selected category */}
                 <div className="grid grid-cols-1 gap-1.5">
-                  {actionsForTone.map((act) => {
-                    const check = canUseSocialAction(resident, act, nowMs);
-                    const isCurtir = act.id === 'romantic_curtir_a_dois';
-                    return (
-                      <button
-                        key={act.id}
-                        type="button"
-                        onClick={guard(() => handleSocialClick(act.id))}
-                        className={`w-full px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                          check.allowed
-                            ? isCurtir
+                  {actionsForTone.length === 0 ? (
+                    <div className="px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] text-[11px] text-[#6C6054]">
+                      O clima atual entre vocês não favorece essa abordagem agora.
+                    </div>
+                  ) : (
+                    actionsForTone.map((act) => {
+                      const isCurtir = act.id === 'romantic_curtir_a_dois';
+                      return (
+                        <button
+                          key={act.id}
+                          type="button"
+                          onClick={guard(() => handleSocialClick(act.id))}
+                          className={`w-full px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                            isCurtir
                               ? 'bg-gradient-to-r from-rose-50 to-pink-100 border-pink-300 hover:from-rose-100 hover:to-pink-200 text-pink-950 shadow-xs'
                               : socialTone === 'hostile'
                                 ? 'bg-rose-50/70 border-rose-200 hover:bg-rose-100 text-rose-950'
@@ -814,28 +867,22 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                                     : socialTone === 'compliment'
                                       ? 'bg-sky-50/70 border-sky-200 hover:bg-sky-100 text-sky-950'
                                       : 'bg-white border-[#DFD5C5] hover:bg-[#EFE8DC] text-[#2B2520]'
-                            : 'bg-[#FAF7F2] border-[#E5DDD0] text-[#8C7E70] opacity-80'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold flex items-center gap-1.5">
-                            <span>
-                              {act.emoji} {act.label}
-                            </span>
-                            {isCurtir && check.allowed && (
-                              <span className="px-1.5 py-0.2 rounded bg-pink-600 text-white text-[9px] font-bold">
-                                Especial
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold flex items-center gap-1.5">
+                              <span>
+                                {act.emoji} {act.label}
                               </span>
-                            )}
+                            </div>
+                            <div className="text-[10px] opacity-85 truncate">
+                              {act.description}
+                            </div>
                           </div>
-                          <div className="text-[10px] opacity-85 truncate">
-                            {check.allowed ? act.description : check.reason}
-                          </div>
-                        </div>
-                        {!check.allowed && <Lock className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
+                        </button>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
@@ -888,17 +935,12 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                     ? `🐾 ${resident.appearance.speciesLabel} · ${resident.gender === 'feminino' ? 'Vizinha' : 'Vizinho'}`
                     : '🐾 Espécie: ???'}
                 </span>
-                {(() => {
-                  const ageInfo = getResidentAgeDisplay(resident);
-                  return (
-                    <span
-                      title={ageInfo.detailLabel}
-                      className="px-2 py-0.5 rounded-lg text-[10.5px] font-bold bg-amber-50 text-amber-900 border border-amber-200 tabular-nums"
-                    >
-                      🎂 {isMet ? ageInfo.shortLabel : 'Idade: ???'}
-                    </span>
-                  );
-                })()}
+                <span
+                  title={stableAgeInfo.detailLabel}
+                  className="px-2 py-0.5 rounded-lg text-[10.5px] font-bold bg-amber-50 text-amber-900 border border-amber-200 tabular-nums"
+                >
+                  🎂 {isMet ? stableAgeInfo.shortLabel : 'Idade: ???'}
+                </span>
                 {isMet && (
                   <span className="px-2 py-0.5 rounded-lg text-[10.5px] font-bold bg-[#EFE8DC] text-[#4C4239] border border-[#DFD5C5]">
                     {personality.emoji} {personality.label}
@@ -922,10 +964,10 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                 <span className="text-emerald-800 font-semibold">
                   {isMet ? getRelationshipTierLabel(resident) : 'Desconhecido'}
                 </span>
-                {isMet && !getResidentAgeDisplay(resident).revealed && (
+                {isMet && !stableAgeInfo.revealed && (
                   <span className="text-[#8C7E6E]">
                     {' '}
-                    · {getResidentAgeDisplay(resident).detailLabel}
+                    · {stableAgeInfo.detailLabel}
                   </span>
                 )}
               </p>
@@ -1423,17 +1465,6 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                   </div>
                 )}
 
-                {isMet && socialCooldownMs > 0 && (
-                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-center justify-between gap-2">
-                    <span className="font-semibold">
-                      ⏳ {resident.name} encerrou o papo por enquanto (“Preciso dar um tempo de papo agora”).
-                    </span>
-                    <span className="font-bold tabular-nums shrink-0 px-2 py-0.5 rounded-lg bg-amber-100 border border-amber-300">
-                      {formatSocialCooldownRemaining(socialCooldownMs)}
-                    </span>
-                  </div>
-                )}
-
                 {!canInteractInPerson ? (
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 flex items-start gap-2">
                     <Briefcase className="w-4 h-4 shrink-0 text-amber-700 mt-0.5" />
@@ -1520,19 +1551,22 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                       })}
                     </div>
 
-                    {/* Progressive sub-options for selected category */}
+                    {/* Unlocked sub-options for selected category */}
                     <div className="grid grid-cols-1 gap-1.5">
-                      {actionsForTone.map((act) => {
-                        const check = canUseSocialAction(resident, act, nowMs);
-                        const isCurtir = act.id === 'romantic_curtir_a_dois';
-                        return (
-                          <button
-                            key={act.id}
-                            type="button"
-                            onClick={guard(() => handleSocialClick(act.id))}
-                            className={`w-full px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                              check.allowed
-                                ? isCurtir
+                      {actionsForTone.length === 0 ? (
+                        <div className="px-3 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E5DDD0] text-xs text-[#6C6054]">
+                          O clima atual entre vocês não favorece essa abordagem agora.
+                        </div>
+                      ) : (
+                        actionsForTone.map((act) => {
+                          const isCurtir = act.id === 'romantic_curtir_a_dois';
+                          return (
+                            <button
+                              key={act.id}
+                              type="button"
+                              onClick={guard(() => handleSocialClick(act.id))}
+                              className={`w-full px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                                isCurtir
                                   ? 'bg-gradient-to-r from-rose-50 to-pink-100 border-pink-300 hover:from-rose-100 hover:to-pink-200 text-pink-950 shadow-xs'
                                   : socialTone === 'hostile'
                                     ? 'bg-rose-50/70 border-rose-200 hover:bg-rose-100 text-rose-950'
@@ -1543,28 +1577,22 @@ export const ParkResidentModal: React.FC<ParkResidentModalProps> = ({
                                         : socialTone === 'compliment'
                                           ? 'bg-sky-50/70 border-sky-200 hover:bg-sky-100 text-sky-950'
                                           : 'bg-[#FAF7F2] border-[#DFD5C5] hover:bg-[#EFE8DC] text-[#2B2520]'
-                                : 'bg-[#FAF7F2] border-[#E5DDD0] text-[#8C7E70] opacity-80'
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-bold flex items-center gap-1.5">
-                                <span>
-                                  {act.emoji} {act.label}
-                                </span>
-                                {isCurtir && check.allowed && (
-                                  <span className="px-1.5 py-0.2 rounded bg-pink-600 text-white text-[9.5px] font-bold">
-                                    Cena Especial
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold flex items-center gap-1.5">
+                                  <span>
+                                    {act.emoji} {act.label}
                                   </span>
-                                )}
+                                </div>
+                                <div className="text-[10.5px] opacity-85 truncate">
+                                  {act.description}
+                                </div>
                               </div>
-                              <div className="text-[10.5px] opacity-85 truncate">
-                                {check.allowed ? act.description : check.reason}
-                              </div>
-                            </div>
-                            {!check.allowed && <Lock className="w-3.5 h-3.5 shrink-0" />}
-                          </button>
-                        );
-                      })}
+                            </button>
+                          );
+                        })
+                      )}
                     </div>
                   </>
                 )}

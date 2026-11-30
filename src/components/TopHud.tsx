@@ -108,11 +108,16 @@ const TIME_META: Record<TimeOfDay, { label: string; emoji: string }> = {
   night: { label: 'Noite', emoji: '🌙' },
 };
 
-const WEATHER_META: Record<WeatherType, { label: string; emoji: string }> = {
-  sunny: { label: 'Sol', emoji: '🌤️' },
-  cloudy: { label: 'Nublado', emoji: '☁️' },
-  rainy: { label: 'Chuva', emoji: '🌧️' },
-};
+function getCoherentWeatherMeta(
+  weather: WeatherType,
+  timeOfDay: TimeOfDay
+): { label: string; emoji: string } {
+  if (weather === 'rainy') return { label: 'Chuva', emoji: '🌧️' };
+  if (weather === 'cloudy') return { label: 'Nublado', emoji: '☁️' };
+  if (timeOfDay === 'night') return { label: 'Céu Limpo', emoji: '✨' };
+  if (timeOfDay === 'dusk') return { label: 'Sol', emoji: '🌤️' };
+  return { label: 'Sol', emoji: '☀️' };
+}
 
 export const TopHud: React.FC<TopHudProps> = ({
   petName,
@@ -231,7 +236,10 @@ export const TopHud: React.FC<TopHudProps> = ({
   }, [clockMenuOpen, gearMenuOpen, shiftMenuOpen]);
 
   const { label: timeLabel, emoji: timeEmoji } = TIME_META[timeOfDay];
-  const { label: weatherLabel, emoji: weatherEmoji } = WEATHER_META[weather];
+  const { label: weatherLabel, emoji: weatherEmoji } = getCoherentWeatherMeta(
+    weather,
+    timeOfDay
+  );
 
   const handleSaveName = (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,6 +362,17 @@ export const TopHud: React.FC<TopHudProps> = ({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={onCycleWeather}
+              aria-label={`Clima atual: ${weatherLabel}. Clique para alternar`}
+              title={`Clima: ${weatherLabel} · Clique para alternar`}
+              className="pointer-events-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-2xl border border-[#DFD5C5] bg-[#FAF7F2]/92 hover:bg-[#FAF7F2] backdrop-blur-md shadow-[0_6px_20px_rgba(32,24,16,0.14)] text-xs font-semibold text-[#2B2520] transition-all cursor-pointer whitespace-nowrap"
+            >
+              <span aria-hidden="true">{weatherEmoji}</span>
+              <span>{weatherLabel}</span>
+            </button>
 
             {cafeteriaOpen && (
               <span

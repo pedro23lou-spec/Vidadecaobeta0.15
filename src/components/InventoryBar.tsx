@@ -1273,12 +1273,8 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
           aria-hidden="true"
         />
 
-        {/* Right: Action Buttons (5 at home without Inventário, 6 when away) */}
-        <div
-          className={`w-full lg:w-auto grid grid-cols-3 gap-1.5 shrink-0 ${
-            isAtHome ? 'sm:grid-cols-5' : 'sm:grid-cols-6'
-          }`}
-        >
+        {/* Right: Action Buttons (5 compact buttons — food via Fridge, furniture/reforms via Build) */}
+        <div className="w-full lg:w-auto grid grid-cols-3 sm:grid-cols-5 gap-1.5 shrink-0">
           <DockActionButton
             label="Desejos"
             Icon={Star}
@@ -1318,18 +1314,6 @@ export const InventoryBar: React.FC<InventoryBarProps> = ({
             badgeTone={socialBattery <= 0 ? 'danger' : 'dark'}
             title={`Conversar com ${petName} (Bateria Social: ${socialBattery}/${socialBatteryMax})`}
           />
-
-          {!isAtHome && (
-            <DockActionButton
-              label="Inventário"
-              Icon={Backpack}
-              onClick={onOpenInventory}
-              active={isBuildActive}
-              badgeText={inventoryTotalCount > 0 ? String(inventoryTotalCount) : undefined}
-              badgeTone="dark"
-              title="Inventário de Móveis, Reformas, Alimentos, Livros e Instrumentos"
-            />
-          )}
 
           <DockActionButton
             label="Correio"

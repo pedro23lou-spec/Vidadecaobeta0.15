@@ -17020,6 +17020,15 @@ export default function App() {
         pet.name,
         Date.now()
       );
+      if (res.inCooldown && res.resident) {
+        triggerHudBubble(`💬 ${res.resident.name}: "${res.speechLine}"`, 'speech');
+        return {
+          ok: false,
+          speechLine: res.speechLine,
+          firstContact: false,
+          inCooldown: true,
+        };
+      }
       cityResidentsRef.current = res.nextState;
       setCityResidents(res.nextState);
       pet.secondsWithoutAttention = 0;
@@ -17130,7 +17139,7 @@ export default function App() {
       );
       if (!res.ok) {
         if (res.inCooldown && res.resident) {
-          triggerHudBubble(`⏳ ${res.resident.name}: "${res.speechLine}"`, 'speech');
+          triggerHudBubble(`💬 ${res.resident.name}: "${res.speechLine}"`, 'speech');
         }
         return {
           ok: false,

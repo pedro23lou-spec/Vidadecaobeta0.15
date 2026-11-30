@@ -46,7 +46,6 @@ import {
   computeDecayedSocialSaturation,
   evaluateCurtirADoisAcceptance,
   evaluateSocialRepetition,
-  formatSocialCooldownRemaining,
   RESIDENT_SOCIAL_COOLDOWN_MS,
   RESIDENT_SOCIAL_SATURATION_LIMIT,
   type PetSocialReadinessContext,
@@ -2810,28 +2809,28 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'talk',
     label: 'Papo Leve sobre o Dia',
     emoji: '☀️',
-    description: 'Conversa tranquila sobre a rotina (+Amizade · -Atrito)',
+    description: 'Troca ideias leves sobre como está sendo o dia.',
   },
   {
     id: 'talk_neighborhood',
     tone: 'talk',
     label: 'Falar do Bairro/Cidade',
     emoji: '🏘️',
-    description: 'Troca novidades sobre o bairro e o parque (+Amizade)',
+    description: 'Comenta novidades e histórias das ruas do bairro.',
   },
   {
     id: 'talk_career',
     tone: 'talk',
     label: 'Assunto de Trabalho & Carreira',
     emoji: '💼',
-    description: 'Fala sobre bicos e carreira (forma Colega de Trabalho)',
+    description: 'Conversa sobre rotinas, planos e experiências de trabalho.',
   },
   {
     id: 'talk_news',
     tone: 'talk',
     label: 'Contar Novidade',
     emoji: '📰',
-    description: 'Compartilha algo novo do seu dia (req. Amizade ≥ 12)',
+    description: 'Compartilha algo curioso que aconteceu recentemente.',
     minFriendship: 12,
   },
   {
@@ -2839,7 +2838,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'talk',
     label: 'Pedir Conselho',
     emoji: '🧭',
-    description: 'Mostra confiança pedindo opinião (req. Colega · Amizade ≥ 25)',
+    description: 'Abre o jogo e pede uma opinião sincera sobre a vida.',
     minFriendship: 25,
     maxHostility: 55,
   },
@@ -2848,7 +2847,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'talk',
     label: 'Desabafo Profundo',
     emoji: '🫂',
-    description: 'Conversa sincera do coração (req. Amigo · Amizade ≥ 50)',
+    description: 'Conversa de coração aberto sobre sentimentos e planos.',
     minFriendship: 50,
     maxHostility: 45,
   },
@@ -2857,7 +2856,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'talk',
     label: 'Fofocar',
     emoji: '👀',
-    description: 'Rende bons pontos entre amigos/zoeiros; desconhecidos e sérios rejeitam!',
+    description: 'Sussurra os últimos comentários que andam circulando por aí.',
   },
 
   // 2. Elogiar (compliment)
@@ -2866,21 +2865,21 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'compliment',
     label: 'Elogiar Visual/Estilo',
     emoji: '✨',
-    description: 'Elogia o visual e presença do pet (+Amizade · +Simpatia)',
+    description: 'Elogia o visual caprichado e a presença marcante.',
   },
   {
     id: 'compliment_sympathy',
     tone: 'compliment',
     label: 'Elogiar Simpatia',
     emoji: '🌼',
-    description: 'Valoriza o jeito acolhedor e gentil (+Amizade · -Atrito)',
+    description: 'Destaca o jeitinho acolhedor e agradável de estar por perto.',
   },
   {
     id: 'compliment_talent',
     tone: 'compliment',
     label: 'Admirar Inteligência/Talento',
     emoji: '🧠',
-    description: 'Reconhece habilidades e mente afiada (req. Amizade ≥ 15)',
+    description: 'Reconhece a inteligência e o talento nas pequenas coisas.',
     minFriendship: 15,
   },
   {
@@ -2888,7 +2887,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'compliment',
     label: 'Elogiar Energia/Humor',
     emoji: '🌟',
-    description: 'Destaca o astral contagiante (req. Amizade ≥ 30)',
+    description: 'Comenta como o astral e a animação contagiam ao redor.',
     minFriendship: 30,
   },
   {
@@ -2896,7 +2895,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'compliment',
     label: 'Elogio Sincero de Melhor Amigo',
     emoji: '🏅',
-    description: 'Reconhecimento profundo (req. Melhor Amigo · Amizade ≥ 80)',
+    description: 'Agradece de coração pela parceria leal de sempre.',
     minFriendship: 80,
     maxHostility: 35,
   },
@@ -2907,21 +2906,21 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'funny',
     label: 'Piada Leve/Trocadilho',
     emoji: '😄',
-    description: 'Trocadilho leve para quebrar o gelo (+Amizade · +Diversão)',
+    description: 'Solta um trocadilho leve para arrancar um sorriso.',
   },
   {
     id: 'funny_daily',
     tone: 'funny',
     label: 'Piada de Cotidiano',
     emoji: '😂',
-    description: 'Situação engraçada do dia a dia (+Amizade · +Diversão)',
+    description: 'Conta uma situação cômica do dia a dia.',
   },
   {
     id: 'funny_imitation',
     tone: 'funny',
     label: 'Imitação Engraçada',
     emoji: '🎭',
-    description: 'Mímica e humor físico (req. Amizade ≥ 20)',
+    description: 'Faz uma imitação divertida e cheia de trejeitos.',
     minFriendship: 20,
   },
   {
@@ -2929,7 +2928,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'funny',
     label: 'Piada Interna',
     emoji: '🤭',
-    description: 'Referência só de vocês dois (req. Amizade ≥ 55)',
+    description: 'Relembra aquela piada que só vocês dois entendem.',
     minFriendship: 55,
     maxHostility: 45,
   },
@@ -2938,7 +2937,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'funny',
     label: 'Piada Ácida',
     emoji: '😏',
-    description: 'Humor sarcástico e afiado (req. Amizade ≥ 15 ou Atrito ≥ 15)',
+    description: 'Manda uma tirada afiada cheia de ironia.',
     requireEitherFriendOrHostility: { friendship: 15, hostility: 15 },
   },
 
@@ -2948,14 +2947,14 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'romantic',
     label: 'Olhar Charmoso',
     emoji: '😉',
-    description: 'Sinal sutil de interesse romântico (+Romance leve)',
+    description: 'Sustenta um olhar cheio de charme e cumplicidade.',
   },
   {
     id: 'romantic_gallant',
     tone: 'romantic',
     label: 'Elogio Galanteador',
     emoji: '🌹',
-    description: 'Elogio charmoso com intenção (req. Amizade ≥ 10 ou Romance ≥ 5)',
+    description: 'Faz um elogio galanteador com um sorriso envolvente.',
     requireEitherFriendOrRomance: { friendship: 10, romance: 5 },
     maxHostility: 45,
   },
@@ -2964,7 +2963,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'romantic',
     label: 'Cantada Leve',
     emoji: '💘',
-    description: 'Paquera direta e bem-humorada (req. Romance ≥ 10 ou Amizade ≥ 15)',
+    description: 'Arrisca uma cantada bem-humorada olhando nos olhos.',
     requireEitherFriendOrRomance: { friendship: 15, romance: 10 },
     maxHostility: 40,
   },
@@ -2973,7 +2972,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'romantic',
     label: 'Flertar de Pertinho',
     emoji: '💞',
-    description: 'Aproxima com charme e cumplicidade (req. Romance ≥ 22)',
+    description: 'Se aproxima devagar com um flerte cheio de intenção.',
     minRomance: 22,
     maxHostility: 38,
   },
@@ -2982,7 +2981,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'romantic',
     label: 'Dar as Mãos / Abraço Carinhoso',
     emoji: '🫶',
-    description: 'Carinho afetivo e aconchego (req. Romance ≥ 35)',
+    description: 'Segura as mãos com carinho e envolve em um abraço.',
     minRomance: 35,
     maxHostility: 32,
   },
@@ -2991,7 +2990,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'romantic',
     label: 'Beijo Romântico',
     emoji: '💋',
-    description: 'Momento apaixonado (req. Romance evoluído · Ficante ≥ 50)',
+    description: 'Inclina o rosto para um beijo apaixonado.',
     minRomance: 50,
     maxHostility: 25,
   },
@@ -3000,7 +2999,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'romantic',
     label: 'Curtir a Dois',
     emoji: '🥂',
-    description: 'Momento íntimo especial (req. Namorado/Cônjuge · Romance ≥ 75 e Amizade ≥ 50)',
+    description: 'Convida para um momento reservado e especial a dois.',
     minFriendship: 50,
     minRomance: 75,
     maxHostility: 20,
@@ -3012,28 +3011,28 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'hostile',
     label: 'Dar Patada Seca',
     emoji: '🙄',
-    description: 'Corte frio e seco na conversa (+Hostilidade · -Amizade)',
+    description: 'Responde com um corte seco e indiferente.',
   },
   {
     id: 'hostile_irony',
     tone: 'hostile',
     label: 'Ironizar / Reclamar',
     emoji: '😒',
-    description: 'Comentário amargo e impaciente (+Hostilidade · -Simpatia)',
+    description: 'Solta um comentário amargo cheio de impaciência.',
   },
   {
     id: 'hostile_provoke',
     tone: 'hostile',
     label: 'Provocar',
     emoji: '😤',
-    description: 'Cutuca e testa a paciência diretamente (+Hostilidade)',
+    description: 'Cutuca o orgulho e testa a paciência de frente.',
   },
   {
     id: 'hostile_criticize_style',
     tone: 'hostile',
     label: 'Criticar Estilo',
     emoji: '🤨',
-    description: 'Desdenha da aparência e escolhas (req. Atrito ≥ 15)',
+    description: 'Lança um olhar crítico sobre o visual e as escolhas.',
     minHostility: 15,
   },
   {
@@ -3041,7 +3040,7 @@ export const RESIDENT_SOCIAL_ACTIONS: ResidentSocialActionDef[] = [
     tone: 'hostile',
     label: 'Xingar',
     emoji: '🤬',
-    description: 'Desbloqueado ao virar Rival/Inimigo (Hostilidade ≥ 35 · adapta ao Modo +18)',
+    description: 'Solta uma ofensa pesada sem medir palavras.',
     minHostility: 35,
   },
 ];
@@ -3059,68 +3058,75 @@ const LEGACY_ACTION_MAP: Partial<Record<CityResidentSocialActionId, CityResident
   hostile_ignore: 'hostile_snub',
 };
 
+const SATURATION_REFUSAL_LINES = [
+  'Não estou muito a fim de conversa agora.',
+  'Já conversamos bastante hoje, não acha?',
+  'Preciso dar uma respirada agora, depois a gente fala.',
+  'Estou sem cabeça para papo longo no momento, podemos conversar depois.',
+  'Acho melhor darmos uma pausa na conversa por agora.',
+];
+
+const GREET_COOLDOWN_LINES = [
+  'Oi... já conversamos bastante hoje, não acha? Depois a gente continua.',
+  'Só um aceno rápido mesmo, preciso dar uma respirada agora.',
+  'Olá! Não estou muito a fim de conversa agora, falamos mais tarde.',
+];
+
+function pickNaturalRefusalLine(pool: string[]): string {
+  return pool[Math.floor(Math.random() * pool.length)] ?? pool[0];
+}
+
+export function isSocialActionUnlockedForRelationship(
+  resident: CityResident,
+  action: ResidentSocialActionDef
+): boolean {
+  if (!resident.hasMet) return false;
+  const { friendship, romance, hostility } = resident.relationship;
+  if (action.requireEitherFriendOrRomance) {
+    const req = action.requireEitherFriendOrRomance;
+    if (friendship < req.friendship && romance < req.romance) {
+      return false;
+    }
+  }
+  if (action.requireEitherFriendOrHostility) {
+    const req = action.requireEitherFriendOrHostility;
+    if (friendship < req.friendship && hostility < req.hostility) {
+      return false;
+    }
+  }
+  if (typeof action.minFriendship === 'number' && friendship < action.minFriendship) {
+    return false;
+  }
+  if (typeof action.minRomance === 'number' && romance < action.minRomance) {
+    return false;
+  }
+  if (typeof action.minHostility === 'number' && hostility < action.minHostility) {
+    return false;
+  }
+  if (typeof action.maxHostility === 'number' && hostility > action.maxHostility) {
+    return false;
+  }
+  return true;
+}
+
 export function canUseSocialAction(
   resident: CityResident,
   action: ResidentSocialActionDef,
   nowMs: number = Date.now()
 ): { allowed: boolean; reason?: string } {
   if (!resident.hasMet) {
-    return { allowed: false, reason: 'Cumprimente o morador primeiro.' };
+    return { allowed: false, reason: 'Cumprimente este pet primeiro.' };
   }
-  const cooldownMs = getResidentSocialCooldownRemainingMs(resident, nowMs);
-  if (cooldownMs > 0) {
+  if (getResidentSocialCooldownRemainingMs(resident, nowMs) > 0) {
     return {
       allowed: false,
-      reason: `Pausa social ativa (${formatSocialCooldownRemaining(cooldownMs)}).`,
+      reason: 'Prefere descansar um pouco antes de continuar conversando.',
     };
   }
-  const { friendship, romance, hostility } = resident.relationship;
-  if (action.requireEitherFriendOrRomance) {
-    const req = action.requireEitherFriendOrRomance;
-    if (friendship < req.friendship && romance < req.romance) {
-      return {
-        allowed: false,
-        reason: `Requer Amizade ≥ ${req.friendship} ou Romance ≥ ${req.romance}.`,
-      };
-    }
-  }
-  if (action.requireEitherFriendOrHostility) {
-    const req = action.requireEitherFriendOrHostility;
-    if (friendship < req.friendship && hostility < req.hostility) {
-      return {
-        allowed: false,
-        reason: `Requer Amizade ≥ ${req.friendship} ou Hostilidade ≥ ${req.hostility}.`,
-      };
-    }
-  }
-  if (typeof action.minFriendship === 'number' && friendship < action.minFriendship) {
+  if (!isSocialActionUnlockedForRelationship(resident, action)) {
     return {
       allowed: false,
-      reason: `Requer Amizade ≥ ${action.minFriendship}.`,
-    };
-  }
-  if (typeof action.minRomance === 'number' && romance < action.minRomance) {
-    return {
-      allowed: false,
-      reason:
-        action.id === 'romantic_curtir_a_dois'
-          ? `Requer Namorado(a) ou Cônjuge (Romance ≥ ${action.minRomance}).`
-          : `Requer Romance ≥ ${action.minRomance}.`,
-    };
-  }
-  if (typeof action.minHostility === 'number' && hostility < action.minHostility) {
-    return {
-      allowed: false,
-      reason:
-        action.id === 'hostile_insult'
-          ? `Desbloqueia ao virar Rival/Inimigo (Hostilidade ≥ ${action.minHostility}).`
-          : `Requer Hostilidade ≥ ${action.minHostility}.`,
-    };
-  }
-  if (typeof action.maxHostility === 'number' && hostility > action.maxHostility) {
-    return {
-      allowed: false,
-      reason: `Hostilidade muito alta (máx. ${action.maxHostility}).`,
+      reason: 'Ainda não há abertura para essa abordagem.',
     };
   }
   return { allowed: true };
@@ -3256,8 +3262,8 @@ export function applyResidentSocialAction(
       ok: false,
       inCooldown: true,
       cooldownRemainingMs,
-      message: `⏳ ${target.name} precisa de uma pausa. Tente em ${formatSocialCooldownRemaining(cooldownRemainingMs)}.`,
-      speechLine: 'Preciso dar um tempo de papo agora. Depois a gente conversa com calma!',
+      message: `${target.name} preferiu não estender a conversa agora.`,
+      speechLine: pickNaturalRefusalLine(SATURATION_REFUSAL_LINES),
       petMentalDelta: 0,
       petAffinityDelta: 0,
       petHappinessDelta: 0,
@@ -3453,7 +3459,7 @@ export function applyResidentSocialAction(
           dSympathy = -2;
           dHostility = 2;
           petMentalDelta = -1;
-          traitNote = 'Requer Amigo ou Namorando para fofocar';
+          traitNote = 'Ainda sem intimidade para fofoca';
           speechLine = `Olha, a gente ainda não tem intimidade pra esse tipo de fofoca... não curti.`;
           summary = `Fofoca rejeitada por ainda serem apenas Conhecido/Colega (-pontos).`;
         } else {
@@ -3853,7 +3859,7 @@ export function applyResidentSocialAction(
     stats.socialSaturation = 0;
     stats.sessionInteractionCount = 0;
     stats.socialCooldownUntil = nowMs + RESIDENT_SOCIAL_COOLDOWN_MS;
-    speechLine = `${speechLine} Olha, preciso dar um tempo de papo agora — a gente se fala mais tarde!`;
+    speechLine = `${speechLine} Já conversamos bastante agora — preciso dar uma respirada, depois a gente fala!`;
   } else {
     stats.socialSaturation = nextSaturation;
   }
@@ -3893,7 +3899,6 @@ export function applyResidentSocialAction(
   if (dRomance !== 0) deltas.push(`${dRomance > 0 ? '+' : ''}${dRomance} Romance`);
   if (dHostility !== 0) deltas.push(`${dHostility > 0 ? '+' : ''}${dHostility} Hostilidade`);
   if (traitNote) deltas.push(traitNote);
-  if (triggeredCooldown) deltas.push('⏳ Pausa de 30m iniciada');
 
   const nextResidents = [...state.residents];
   nextResidents[idx] = updatedResident;
@@ -4207,6 +4212,7 @@ export function applyResidentGreeting(
   resident: CityResident | null;
   speechLine: string;
   firstContact: boolean;
+  inCooldown?: boolean;
 } {
   const idx = state.residents.findIndex((r) => r.id === residentId);
   if (idx < 0) {
@@ -4220,6 +4226,16 @@ export function applyResidentGreeting(
 
   const target = state.residents[idx];
   const isFirstContact = !target.hasMet;
+  if (!isFirstContact && getResidentSocialCooldownRemainingMs(target, nowMs) > 0) {
+    return {
+      nextState: state,
+      resident: target,
+      speechLine: pickNaturalRefusalLine(GREET_COOLDOWN_LINES),
+      firstContact: false,
+      inCooldown: true,
+    };
+  }
+
   const recentGreet =
     typeof target.lastGreetedAt === 'number' &&
     nowMs - target.lastGreetedAt < 2 * 60 * 1000;
